@@ -3,8 +3,9 @@ enabled: true
 description: "An ontology for representing types of evidence used in scientific assertions"
 download:
   - dest: ols/eco.json.gz
+    copy: true   # OLS replaces its output on every run
     sources:
-      - /nfs/production/parkinso/spot/ols4/dev2/out/ontology_jsons/eco.json.gz
+      - /nfs/production/parkinso/spot/ols4/prod-postgres/out/ontology_jsons/eco.json.gz
       - https://ftp.ebi.ac.uk/pub/databases/spot/ols/latest/ontology_jsons/eco.json.gz
 ingests:
   - globs: ["ols/eco.json.gz"]

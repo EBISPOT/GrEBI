@@ -3,8 +3,9 @@ enabled: true
 description: "Standardised vocabulary of phenotypic abnormalities in mammalian organisms"
 download:
   - dest: ols/mp.json.gz
+    copy: true   # OLS replaces its output on every run
     sources:
-      - /nfs/production/parkinso/spot/ols4/dev2/out/ontology_jsons/mp.json.gz
+      - /nfs/production/parkinso/spot/ols4/prod-postgres/out/ontology_jsons/mp.json.gz
       - https://ftp.ebi.ac.uk/pub/databases/spot/ols/latest/ontology_jsons/mp.json.gz
 ingests:
   - globs: ["ols/mp.json.gz"]

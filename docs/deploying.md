@@ -136,6 +136,12 @@ may set `"optional": true`; a shared destination is optional only if every
 contributing entry marks it optional. Do not mark essential companion files
 optional just to get past a failed download.
 
+A local source is symlinked into the download directory, not copied. An entry
+may set `"copy": true` to have it copied instead, for a file its owner will
+replace or delete while the dataload still needs it: the OLS datasources read
+the OLS pipeline's own output, which every OLS run rewrites. A shared
+destination is copied if any contributing entry asks for it.
+
 #### Select ingest inputs and handle updates
 
 With `ingests[].download_manifest`, a file must both match the ingest's `globs`

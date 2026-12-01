@@ -58,12 +58,20 @@ class DownloadWorkflowTest(unittest.TestCase):
                         "command": 'python3 "$GREBI_DATALOAD_HOME/00_download/expression_atlas.py" '
                                    f'--source-root "{nfs}" --source-root "{url}" -- "$GREBI_DOWNLOAD_FILENAME"',
                     }],
-                    "download": [{"dest": "reference.json", "sources": [str(ROOT / "tests/data/test_expression_atlas/reference_nodes.json")]}],
+                    "download": [
+                        {"dest": "reference.json", "sources": [str(ROOT / "tests/data/test_expression_atlas/reference_nodes.json")]},
+                        {"dest": "reference_copy.json", "copy": True, "sources": [str(ROOT / "tests/data/test_expression_atlas/reference_nodes.json")]},
+                    ],
                 }
                 (home / "source.yaml").write_text(json.dumps(config))  # JSON is valid YAML
                 catalogue = {"experiments": [{"experimentAccession": "E-MTAB-513", "rawExperimentType": "RNASEQ_MRNA_BASELINE"}]}
                 downloads = home / "downloads"
                 downloads.mkdir()
+                # An earlier run left a symlink where the copied file goes: the
+                # copy must replace the link, not write through it.
+                linked = home / "linked-by-an-earlier-run.json"
+                linked.write_text("untouched")
+                (downloads / "reference_copy.json").symlink_to(linked)
                 env = {**os.environ, "GREBI_HOME": str(home), "GREBI_SUBGRAPH": "test",
                        "GREBI_DOWNLOADS_PATH": str(downloads), "NXF_ANSI_LOG": "false",
                        "NXF_HOME": str(home / "nxf-home")}
@@ -87,12 +95,17 @@ class DownloadWorkflowTest(unittest.TestCase):
                 self.assertEqual(len(manifest), 3)
                 human = downloads / "expression_atlas/experiments/E-MTAB-513/E-MTAB-513-tpms.tsv"
                 self.assertTrue(human.is_symlink())  # NFS preferred
+                self.assertTrue((downloads / "reference.json").is_symlink())
+                copied = downloads / "reference_copy.json"
+                self.assertFalse(copied.is_symlink())  # "copy": true
+                self.assertEqual(copied.read_bytes(), (ROOT / "tests/data/test_expression_atlas/reference_nodes.json").read_bytes())
+                self.assertEqual(linked.read_text(), "untouched")
                 self.assertFalse(any(path.startswith("/E-MTAB-513/") for path in requests))
 
                 catalogue["experiments"].append({"experimentAccession": "E-MTAB-4045", "rawExperimentType": "RNASEQ_MRNA_BASELINE"})
                 manifest, tasks = run(2)
                 self.assertEqual(len(manifest), 6)
-                self.assertEqual(sum(t["status"] == "CACHED" for t in tasks), 4)  # human + static reference
+                self.assertEqual(sum(t["status"] == "CACHED" for t in tasks), 5)  # human + the two static references
                 plant = downloads / "expression_atlas/experiments/E-MTAB-4045/E-MTAB-4045-tpms.tsv"
                 self.assertFalse(plant.is_symlink())  # missing NFS files fall back to HTTP
                 self.assertEqual(plant.read_bytes(), (ftp / "E-MTAB-4045/E-MTAB-4045-tpms.tsv").read_bytes())
@@ -102,7 +115,7 @@ class DownloadWorkflowTest(unittest.TestCase):
                 self.assertEqual(len(manifest), 3)
                 self.assertTrue(all("E-MTAB-4045" in e["dest"] for e in manifest))
                 self.assertTrue(human.exists())  # stale files retained, no longer listed for ingest
-                self.assertEqual(sum(t["status"] == "CACHED" for t in tasks), 4)
+                self.assertEqual(sum(t["status"] == "CACHED" for t in tasks), 5)
                 self.assertEqual(requests.count("/experiments.json"), 3)
                 self.assertEqual(sum(path.startswith("/E-MTAB-4045/") for path in requests), 3)
 

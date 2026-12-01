@@ -3,8 +3,9 @@ enabled: true
 description: "An ontology of biological attributes covering organism-level traits and characteristics"
 download:
   - dest: ols/oba.json.gz
+    copy: true   # OLS replaces its output on every run
     sources:
-      - /nfs/production/parkinso/spot/ols4/dev2/out/ontology_jsons/oba.json.gz
+      - /nfs/production/parkinso/spot/ols4/prod-postgres/out/ontology_jsons/oba.json.gz
       - https://ftp.ebi.ac.uk/pub/databases/spot/ols/latest/ontology_jsons/oba.json.gz
 ingests:
   - globs: ["ols/oba.json.gz"]

@@ -3,8 +3,9 @@ enabled: true
 description: "A cross-species phenotype ontology integrating species-specific phenotype ontologies"
 download:
   - dest: ols/upheno.json.gz
+    copy: true   # OLS replaces its output on every run
     sources:
-      - /nfs/production/parkinso/spot/ols4/dev2/out/ontology_jsons/upheno.json.gz
+      - /nfs/production/parkinso/spot/ols4/prod-postgres/out/ontology_jsons/upheno.json.gz
       - https://ftp.ebi.ac.uk/pub/databases/spot/ols/latest/ontology_jsons/upheno.json.gz
 ingests:
   - globs: ["ols/upheno.json.gz"]

@@ -3,8 +3,9 @@ enabled: true
 description: "A reference terminology for cancer research and clinical care"
 download:
   - dest: ols/ncit.json.gz
+    copy: true   # OLS replaces its output on every run
     sources:
-      - /nfs/production/parkinso/spot/ols4/dev2/out/ontology_jsons/ncit.json.gz
+      - /nfs/production/parkinso/spot/ols4/prod-postgres/out/ontology_jsons/ncit.json.gz
       - https://ftp.ebi.ac.uk/pub/databases/spot/ols/latest/ontology_jsons/ncit.json.gz
 ingests:
   - globs: ["ols/ncit.json.gz"]

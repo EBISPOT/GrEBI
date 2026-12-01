@@ -3,8 +3,9 @@ enabled: true
 description: "An ontology of information entities such as documents, databases, and identifiers"
 download:
   - dest: ols/iao.json.gz
+    copy: true   # OLS replaces its output on every run
     sources:
-      - /nfs/production/parkinso/spot/ols4/dev2/out/ontology_jsons/iao.json.gz
+      - /nfs/production/parkinso/spot/ols4/prod-postgres/out/ontology_jsons/iao.json.gz
       - https://ftp.ebi.ac.uk/pub/databases/spot/ols/latest/ontology_jsons/iao.json.gz
 ingests:
   - globs: ["ols/iao.json.gz"]

@@ -3,8 +3,9 @@ enabled: true
 description: "A top-level ontology providing a framework for domain ontologies"
 download:
   - dest: ols/bfo.json.gz
+    copy: true   # OLS replaces its output on every run
     sources:
-      - /nfs/production/parkinso/spot/ols4/dev2/out/ontology_jsons/bfo.json.gz
+      - /nfs/production/parkinso/spot/ols4/prod-postgres/out/ontology_jsons/bfo.json.gz
       - https://ftp.ebi.ac.uk/pub/databases/spot/ols/latest/ontology_jsons/bfo.json.gz
 ingests:
   - globs: ["ols/bfo.json.gz"]

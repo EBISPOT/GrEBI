@@ -3,8 +3,9 @@ enabled: true
 description: "An ontological representation of protein-related entities including genes, sequences, and complexes"
 download:
   - dest: ols/pr.json.gz
+    copy: true   # OLS replaces its output on every run
     sources:
-      - /nfs/production/parkinso/spot/ols4/dev2/out/ontology_jsons/pr.json.gz
+      - /nfs/production/parkinso/spot/ols4/prod-postgres/out/ontology_jsons/pr.json.gz
       - https://ftp.ebi.ac.uk/pub/databases/spot/ols/latest/ontology_jsons/pr.json.gz
 ingests:
   - globs: ["ols/pr.json.gz"]

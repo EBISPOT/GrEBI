@@ -2,10 +2,11 @@ id: OLS.oio
 enabled: true
 download:
   - dest: ols_embeddings/text-embedding-3-small_pca512/oio.parquet
+    copy: true   # OLS replaces its output on every run
     sources:
-      - /nfs/production/parkinso/spot/ols4/dev2/out/embeddings/text-embedding-3-small_pca512/oio.parquet
-      - https://ftp.ebi.ac.uk/pub/databases/spot/ols/dev2/embeddings/text-embedding-3-small_pca512/oio.parquet
-      - https://ftp.ebi.ac.uk/pub/databases/spot/ols/dev2/embeddings/text-embedding-3-small_pca512/oio.parquet.gz
+      - /nfs/production/parkinso/spot/ols4/prod-postgres/out/embeddings/text-embedding-3-small_pca512/oio.parquet
+      - https://ftp.ebi.ac.uk/pub/databases/spot/ols/latest/embeddings/text-embedding-3-small_pca512/oio.parquet
+      - https://ftp.ebi.ac.uk/pub/databases/spot/ols/latest/embeddings/text-embedding-3-small_pca512/oio.parquet.gz
 ingests:
   - globs: ["ols_embeddings/text-embedding-3-small_pca512/oio.parquet"]
     command: '

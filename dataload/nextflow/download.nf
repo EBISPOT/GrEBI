@@ -13,6 +13,9 @@ def downloadScript(download_entry, downloads_path, grebi_home) {
     def dest = download_entry.dest
     def sources = download_entry.sources
     def optional = download_entry.optional ?: false
+    // A path source is symlinked unless the entry says to copy it: for a file
+    // its owner will replace or delete while the dataload still needs it.
+    def copy = download_entry.copy ?: false
 
     def script_lines = []
     script_lines << "#!/usr/bin/env bash"
@@ -134,9 +137,16 @@ def downloadScript(download_entry, downloads_path, grebi_home) {
                 script_lines << "if [ \${#files[@]} -gt 0 ]; then"
                 script_lines << "    mkdir -p \"${downloads_path}/${dest}\""
                 script_lines << "    for f in \"\${files[@]}\"; do"
-                script_lines << "        ln -sf \"\$(realpath \"\$f\")\" \"${downloads_path}/${dest}/\$(basename \"\$f\")\""
+                if (copy) {
+                    // to a temporary name, then renamed over whatever is there:
+                    // never through a symlink an earlier run left at the dest
+                    script_lines << "        cp -L \"\$f\" \"${downloads_path}/${dest}/\$(basename \"\$f\").grebi_copying\""
+                    script_lines << "        mv -f \"${downloads_path}/${dest}/\$(basename \"\$f\").grebi_copying\" \"${downloads_path}/${dest}/\$(basename \"\$f\")\""
+                } else {
+                    script_lines << "        ln -sf \"\$(realpath \"\$f\")\" \"${downloads_path}/${dest}/\$(basename \"\$f\")\""
+                }
                 script_lines << "    done"
-                script_lines << "    echo \"Success: symlinked \${#files[@]} files from ${resolved_source}\""
+                script_lines << "    echo \"Success: ${copy ? 'copied' : 'symlinked'} \${#files[@]} files from ${resolved_source}\""
                 script_lines << "    exit 0"
                 script_lines << "else"
                 if (is_last) {
@@ -157,8 +167,13 @@ def downloadScript(download_entry, downloads_path, grebi_home) {
                 script_lines << "echo \"Trying source: ${resolved_source}\""
                 script_lines << "if [ -e \"${resolved_source}\" ]; then"
                 script_lines << "    mkdir -p \"\$(dirname \"${downloads_path}/${dest}\")\""
-                script_lines << "    ln -sf \"\$(realpath \"${resolved_source}\")\" \"${downloads_path}/${dest}\""
-                script_lines << "    echo \"Success: symlinked ${resolved_source}\""
+                if (copy) {
+                    script_lines << "    cp -L \"${resolved_source}\" \"${downloads_path}/${dest}.grebi_copying\""
+                    script_lines << "    mv -f \"${downloads_path}/${dest}.grebi_copying\" \"${downloads_path}/${dest}\""
+                } else {
+                    script_lines << "    ln -sf \"\$(realpath \"${resolved_source}\")\" \"${downloads_path}/${dest}\""
+                }
+                script_lines << "    echo \"Success: ${copy ? 'copied' : 'symlinked'} ${resolved_source}\""
                 script_lines << "    exit 0"
                 script_lines << "else"
                 if (is_last) {
@@ -247,6 +262,10 @@ def mergeDownloads(entries) {
         if (!dl.optional) {
             all_downloads[dest].optional = false
         }
+        // A dest is copied if any contributing entry asks for a copy.
+        if (dl.copy) {
+            all_downloads[dest].copy = true
+        }
         dl.sources.each { source ->
             if (source.contains("://")) {
                 all_downloads[dest].urls << source
@@ -259,8 +278,14 @@ def mergeDownloads(entries) {
     // Build channel: paths first, then URLs for each dest.  Sources keep
     // their configured (preference) order; sorting by dest keeps the overall
     // entry order deterministic run to run.
+    // copy is only in the entry when set: the entry is download_file's cache
+    // key, and every other download keeps the key it had.
     all_downloads.collect { dest, v ->
-        [dest: dest, sources: (v.paths.toList() + v.urls.toList()), optional: v.optional]
+        def entry = [dest: dest, sources: (v.paths.toList() + v.urls.toList()), optional: v.optional]
+        if (v.copy) {
+            entry.copy = true
+        }
+        entry
     }.sort { it.dest }
 }
 
