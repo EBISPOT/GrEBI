@@ -5,13 +5,13 @@ download:
   - dest: gwas/
     sources:
       - https://ftp.ebi.ac.uk/pub/databases/gwas/releases/latest/gwas-catalog-associations_ontology-annotated-full.zip
-  - dest: gwas/gwas-catalog-studies-download-alternative-v1.0.2.1.txt
+  - dest: gwas/gwas-catalog-studies-download-alternative-v1.0.2.1.tsv
     sources:
-      - https://ftp.ebi.ac.uk/pub/databases/gwas/releases/latest/gwas-catalog-studies-download-alternative-v1.0.2.1.txt
+      - https://ftp.ebi.ac.uk/pub/databases/gwas/releases/latest/gwas-catalog-studies-download-alternative-v1.0.2.1.tsv
 ingests:
   - globs:
       - "gwas/gwas-catalog-download-associations-alt-full.tsv"
-      - "gwas/gwas-catalog-studies-download-alternative-v1.0.2.1.txt"
+      - "gwas/gwas-catalog-studies-download-alternative-v1.0.2.1.tsv"
     command: '
       cat $GREBI_INGEST_FILENAME |
       grebi_ingest_gwas
