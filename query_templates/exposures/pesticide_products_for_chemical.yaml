@@ -8,7 +8,7 @@ topics:
   - chebi
   - hett_pesticides
 cypher_match_fragment: |-
-  MATCH (chemical)-[:sourceId]->(:Id { id: $chemical_id })
+  MATCH (chemical:`biolink:ChemicalEntity`)-[:sourceId]->(:Id { id: $chemical_id })
   // The EU and GB registers link an active substance to its chemical by CAS
   // number; every APPRIL product links to its active ingredients.
   OPTIONAL MATCH (substance:`hett:AgroSubstance`)-[:`CAS Number`]->(chemical)

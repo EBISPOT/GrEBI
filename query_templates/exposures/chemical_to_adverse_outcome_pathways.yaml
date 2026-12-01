@@ -8,7 +8,7 @@ topics:
   - chebi
   - aopwiki
 cypher_match_fragment: |-
-  MATCH (chemical)-[:sourceId]->(:Id { id: $chemical_id })
+  MATCH (chemical:`biolink:ChemicalEntity`)-[:sourceId]->(:Id { id: $chemical_id })
   MATCH (stressor)-[:`http://aopkb.org/aop_ontology#has_chemical_entity`]->(chemical)
   // AOP-Wiki states "this pathway has stressor X" with the NCIt concept for
   // stressor as the predicate.
