@@ -1,0 +1,82 @@
+title: Reactome pathways of the drug targets of an environmental exposure
+description: Pathways that contain a target of the chemical an ECTO exposure is to (its stimulus), where Open Targets records the chemical as a drug with that target (ECTO -> ChEBI -> Open Targets -> Reactome).
+question: Which [pathways]{pathway} contain the drug targets of {exposure_id}?
+graphs:
+  - ebi_monarch_xspecies
+topics:
+  - exposures
+  - ecto
+  - opentargets
+  - reactome
+cypher_match_fragment: |-
+  // closure-root form: exposure is the term a row is about, the queried term
+  // or one under it (one broad_match hop: it is a full closure).
+  MATCH (exposure)-[:`biolink:broad_match`*0..1]->(exposure_root)-[:sourceId]->(:Id {id: $exposure_id})
+  // Only the stimulus edges ECTO itself asserts: UberGraph also materialises
+  // the same relation for every ChEBI ancestor of the stimulus.
+  MATCH (exposure)-[stimulus:`ro:has_exposure_stimulus`]->(chemical:`biolink:ChemicalEntity`)
+  WHERE "Ontologies.ecto" IN stimulus.`grebi:datasources`
+  WITH DISTINCT exposure, chemical
+  // Open Targets: the drug's mechanism-of-action targets.
+  MATCH (chemical)-[targets:`otar:linkedTargets`]->(target)
+  // Reactome's entities for the target: those whose reference is the target
+  // itself (the gene is merged with its protein) or names it as its gene.
+  MATCH (physical_entity)-[:`reactome:referenceEntity`]->(reference)-[:`reactome:referenceGene`*0..1]->(target)
+  // Climb from the entity, through any set or complex it belongs to, to the
+  // reactions it takes part in.
+  MATCH (physical_entity)<-[:(`reactome:input`|`reactome:output`|`reactome:physicalEntity`|`reactome:regulator`|`reactome:catalystActivity`|`reactome:regulatedBy`|`reactome:hasComponent`|`reactome:hasMember`|`reactome:hasCandidate`|`reactome:repeatedUnit`)*0..6]-(reaction:`reactome:ReactionLikeEvent`)
+  WITH DISTINCT exposure, chemical, targets, target, reaction
+  // The human pathway the reaction sits in: one hasEvent hop, not the whole
+  // roll-up to the top-level pathways.
+  MATCH (reaction)<-[:`reactome:hasEvent`]-(pathway:`reactome:Pathway`)
+  WHERE any(i IN pathway.id WHERE i STARTS WITH 'reactome:R-HSA-')
+cypher_return_fragment: |-
+  RETURN DISTINCT
+      exposure { .id, .`grebi:nodeId`, .`grebi:name`, `grebi:type`: labels(exposure) } AS exposure,
+      chemical { .id, .`grebi:nodeId`, .`grebi:name`, `grebi:type`: labels(chemical) } AS chemical,
+      target { .id, .`grebi:nodeId`, .`grebi:name`, `grebi:type`: labels(target) } AS target,
+      pathway { .id, .`grebi:nodeId`, .`grebi:name`, `grebi:type`: labels(pathway) } AS pathway,
+      targets.edge_id AS edge_id
+cypher_count_fragment: |-
+  WITH DISTINCT exposure, chemical, target, pathway, targets
+  RETURN count(*) AS count
+params:
+  - param_id: exposure_id
+    param_name: Exposure (ECTO term)
+    param_type: SourceId
+    values_under: 'exo:0000002'
+result_columns:
+  - column_id: exposure
+    column_type: GraphNodeId
+    id_prefixes: ['ecto:', 'exo:']
+    facet: true
+  - column_id: chemical
+    column_type: GraphNodeId
+    id_prefixes: ['chebi:']
+  - column_id: target
+    column_type: GraphNodeId
+    id_prefixes: ['hgnc:', 'ensembl:']
+    facet: true
+  - column_id: pathway
+    column_type: GraphNodeId
+    id_prefixes: ['reactome:R-']
+    facet: true
+  - column_id: edge_id
+    column_type: EdgeId
+examples:
+  - title: exposure to citalopram
+    params:
+      exposure_id: ecto:9000660
+  - title: exposure to clopidogrel
+    params:
+      exposure_id: ecto:9000440
+  - title: exposure to metformin
+    params:
+      exposure_id: ecto:9000391
+# Sized on the dev graph (Dec 2026): 159 of the 2,843 exposures under
+# exo:0000002 have a stimulus chemical with Open Targets targets, giving
+# 4,138 exposure-chemical-target-pathway rows over 336 targets and 521
+# pathways, in ~20 s. An exposure to a class of drugs (exposure to
+# antidepressant) has a role, not a molecule, as its stimulus, and an
+# exposure to an ion (exposure to lithium(1+)) is not the drug Open Targets
+# records, so neither has rows.

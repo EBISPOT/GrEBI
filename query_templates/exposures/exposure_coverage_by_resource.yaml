@@ -1,0 +1,55 @@
+title: Environmental exposure annotation coverage, by resource
+description: For each resource ai_anno annotates with ECTO exposures (GWAS Catalog, PRIDE, MetaboLights and BioStudies), the number of its records in the graph, how many of them have a mapped exposure, and the number of distinct exposure terms they are mapped to.
+topics:
+  - exposures
+  - ecto
+result_columns:
+  - column_id: resource
+    column_type: string
+  # every record of the resource in the graph, whether or not ai_anno read it
+  - column_id: records
+    column_type: int
+  - column_id: records_with_exposure
+    column_type: int
+  - column_id: exposure_terms
+    column_type: int
+materialise:
+  run_for_subgraphs:
+    - ebi_monarch_xspecies
+    - test_ai_anno
+  uses_datasources:
+    - AI_anno
+    - GWAS
+    - PRIDE
+    - Metabolights
+    - BioStudies
+  # A GWAS Catalog study has an exposure when ai_anno mapped its own record or
+  # the abstract of the publication it cites (zero hops: the study itself).
+  cypher: |-
+    MATCH (study:`gwas:Study`)
+    OPTIONAL MATCH (study)-[:`gwas:pubmedid`*0..1]->(record)-[:`ai_anno:exposure`]->(exposure)
+    RETURN 'GWAS Catalog' AS resource,
+        count(DISTINCT study) AS records,
+        count(DISTINCT CASE WHEN exposure IS NOT NULL THEN study END) AS records_with_exposure,
+        count(DISTINCT exposure) AS exposure_terms
+    UNION ALL
+    MATCH (study:`pride:Project`)
+    OPTIONAL MATCH (study)-[:`ai_anno:exposure`]->(exposure)
+    RETURN 'PRIDE' AS resource,
+        count(DISTINCT study) AS records,
+        count(DISTINCT CASE WHEN exposure IS NOT NULL THEN study END) AS records_with_exposure,
+        count(DISTINCT exposure) AS exposure_terms
+    UNION ALL
+    MATCH (study:`metabolights:Study`)
+    OPTIONAL MATCH (study)-[:`ai_anno:exposure`]->(exposure)
+    RETURN 'MetaboLights' AS resource,
+        count(DISTINCT study) AS records,
+        count(DISTINCT CASE WHEN exposure IS NOT NULL THEN study END) AS records_with_exposure,
+        count(DISTINCT exposure) AS exposure_terms
+    UNION ALL
+    MATCH (study:`biostudies:Study`)
+    OPTIONAL MATCH (study)-[:`ai_anno:exposure`]->(exposure)
+    RETURN 'BioStudies' AS resource,
+        count(DISTINCT study) AS records,
+        count(DISTINCT CASE WHEN exposure IS NOT NULL THEN study END) AS records_with_exposure,
+        count(DISTINCT exposure) AS exposure_terms

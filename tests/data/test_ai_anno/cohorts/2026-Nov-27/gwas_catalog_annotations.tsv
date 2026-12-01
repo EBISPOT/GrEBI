@@ -1,0 +1,3 @@
+id	annotation_type	annotated_text	term	term_label	term_justification	extraction_model	record_type	term_parents	term_parent_labels	term_ancestors	term_ancestor_labels
+GCST000679	cohort	BRASS	coho:0001292	Brigham and Women's Rheumatoid Arthritis Sequential Study	COHO review	input		coho:0000000	cohort	coho:0000000	cohort
+GCST000679	cohort	CANADA			not a cohort (COHO review)	input					

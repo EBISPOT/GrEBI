@@ -6,9 +6,11 @@ each project's result tables to the SPOT FTP under
 https://ftp.ebi.ac.uk/pub/databases/spot/ai_anno/<project>/<release>/, and
 latest.txt at the root lists the URL of every file of each project's latest
 release, one per line. This reads that local copy and emits ordinary GrEBI
-download entries, one per table, saved as ai_anno/<project>/<table>, so the
-AI_anno ingest finds every current table without a file list in YAML. It
-makes no network requests.
+download entries, one per annotations table, saved as
+ai_anno/<project>/<table>, so the AI_anno ingest finds every current table
+without a file list in YAML. A release's other files (ontology_terms.tsv.gz,
+the terms its tables use with the hierarchy above them) are not downloaded:
+the graph has the ontologies. It makes no network requests.
 """
 
 import argparse
@@ -35,7 +37,7 @@ def download_entries(manifest: str) -> list[dict]:
         if not PROJECT.fullmatch(project):
             raise ValueError(f"invalid project directory in {source}")
         if not TABLE.fullmatch(table):
-            raise ValueError(f"not an annotations table: {source}")
+            continue
         dest = f"ai_anno/{project}/{table}"
         if dest in entries:
             raise ValueError(f"{dest} is listed twice")

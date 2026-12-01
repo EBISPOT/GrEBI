@@ -1,0 +1,93 @@
+title: GWAS Catalog studies of a trait that involve an environmental exposure
+description: GWAS Catalog studies whose mapped trait is the given trait (a disease, a measured phenotype or a biological process such as a drug response) or one under it, and whose text ai_anno mapped to the given ECTO exposure or one under it. The exposure is read from the study's own record or from the abstract of the publication that reports it.
+question: Which GWAS [studies]{study} of {trait_id} involve {exposure_id}?
+graphs:
+  - ebi_monarch_xspecies
+  - test_ai_anno
+topics:
+  - exposures
+  - ecto
+  - gwas_catalog
+cypher_match_fragment: |-
+  // closure-root form for both parameters: exposure and trait are the terms a
+  // row is about, the queried term or one under it (one broad_match hop: it is
+  // a full closure). Passing a root (exo:0000002, mondo:0000001) leaves that
+  // side open.
+  MATCH (exposure)-[:`biolink:broad_match`*0..1]->(exposure_root)-[:sourceId]->(:Id {id: $exposure_id})
+  // ai_anno annotates a GWAS Catalog study from its own record, and a
+  // publication from its abstract. A publication reports several studies, so
+  // its exposures are carried to each study that cites it (zero hops: the
+  // annotated record is the study itself).
+  MATCH (record)-[annotation:`ai_anno:exposure`]->(exposure)
+  MATCH (study:`gwas:Study`)-[:`gwas:pubmedid`*0..1]->(record)
+  MATCH (study)-[:`gwas:mapped_trait`]->(trait)
+  MATCH (trait)-[:`biolink:broad_match`*0..1]->(trait_root)-[:sourceId]->(:Id {id: $trait_id})
+cypher_return_fragment: |-
+  RETURN DISTINCT
+      trait { .id, .`grebi:nodeId`, .`grebi:name`, `grebi:type`: labels(trait) } AS trait,
+      exposure { .id, .`grebi:nodeId`, .`grebi:name`, `grebi:type`: labels(exposure) } AS exposure,
+      study { .id, .`grebi:nodeId`, .`grebi:name`, `grebi:type`: labels(study) } AS study,
+      [id IN study.id WHERE id =~ "GCST.*" | id][0] AS study_accession,
+      study.`gwas:disease_trait`[0] AS reported_trait,
+      annotation.`ai_anno:annotated_text`[0] AS annotated_text,
+      CASE WHEN record = study THEN 'study' ELSE 'publication' END AS annotated_record,
+      replace(study.`gwas:pubmedid`[0], "pubmed:", "") AS pubmed_id,
+      annotation.edge_id AS edge_id
+cypher_count_fragment: |-
+  WITH DISTINCT trait, exposure, study, annotation
+  RETURN count(*) AS count
+params:
+  - param_id: trait_id
+    param_name: Trait
+    param_type: SourceId
+    values_under: 'efo:0000001'
+  - param_id: exposure_id
+    param_name: Exposure (ECTO term)
+    param_type: SourceId
+    values_under: 'exo:0000002'
+result_columns:
+  - column_id: trait
+    column_type: GraphNodeId
+    id_prefixes: ['mondo:', 'efo:', 'oba:', 'hp:', 'go:']
+    facet: true
+  - column_id: exposure
+    column_type: GraphNodeId
+    id_prefixes: ['ecto:', 'exo:']
+    facet: true
+  - column_id: study
+    column_type: GraphNodeId
+    id_prefixes: ['GCST']
+  - column_id: study_accession
+    column_type: string
+  - column_id: reported_trait
+    column_type: string
+  # the words of the record that were mapped to the exposure
+  - column_id: annotated_text
+    column_type: string
+  # what ai_anno read the exposure from: the study's own record, or the
+  # abstract of the publication reporting it
+  - column_id: annotated_record
+    column_type: string
+    facet: true
+  - column_id: pubmed_id
+    column_type: PubmedId
+  - column_id: edge_id
+    column_type: EdgeId
+examples:
+  - title: bipolar disorder and lithium
+    params:
+      trait_id: mondo:0004985
+      exposure_id: ecto:9000188
+  - title: response to antidepressant and any drug
+    params:
+      trait_id: go:0036276
+      exposure_id: ecto:0000509
+  - title: any disease and any exposure
+    params:
+      trait_id: mondo:0000001
+      exposure_id: exo:0000002
+# One row per study, trait, exposure and annotation: a study annotated from
+# both its record and its publication, or from several phrases mapped to one
+# term, has a row for each, so count distinct studies rather than rows.
+# ai_anno's Nov 2026 release maps exposures for 5,245 studies from their own
+# records (10,187 mapped rows) and for 1,269 publications (2,120 rows).

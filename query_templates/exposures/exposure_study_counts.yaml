@@ -1,0 +1,60 @@
+title: Studies per environmental exposure, by resource
+description: For every ECTO exposure that ai_anno mapped a study to, the number of GWAS Catalog studies, PRIDE projects, MetaboLights studies and BioStudies studies mapped to that term itself (not to the terms under it), and the resources it is found in.
+topics:
+  - exposures
+  - ecto
+result_columns:
+  - column_id: exposure
+    column_type: GraphNodeId
+    id_prefixes: ['ecto:', 'exo:']
+  - column_id: studies
+    column_type: int
+  - column_id: gwas_studies
+    column_type: int
+  - column_id: pride_projects
+    column_type: int
+  - column_id: metabolights_studies
+    column_type: int
+  - column_id: biostudies_studies
+    column_type: int
+  # the resources with at least one study of the exposure, as one value
+  # ("GWAS Catalog, PRIDE"), so its facet counts the exposures each
+  # combination of resources shares
+  - column_id: found_in
+    column_type: string
+    facet: true
+materialise:
+  run_for_subgraphs:
+    - ebi_monarch_xspecies
+    - test_ai_anno
+  uses_datasources:
+    - AI_anno
+    - GWAS
+    - PRIDE
+    - Metabolights
+    - BioStudies
+  # A GWAS Catalog study counts when ai_anno mapped its own record or the
+  # abstract of the publication it cites (zero hops: the annotated record is
+  # the study itself), as in studies_by_exposure.
+  cypher: |-
+    MATCH (record)-[:`ai_anno:exposure`]->(exposure)
+    MATCH (study)-[:`gwas:pubmedid`*0..1]->(record)
+    WHERE study:`gwas:Study` OR study:`pride:Project` OR study:`metabolights:Study` OR study:`biostudies:Study`
+    WITH DISTINCT exposure, study
+    WITH exposure,
+        count(CASE WHEN study:`gwas:Study` THEN 1 END) AS gwas_studies,
+        count(CASE WHEN study:`pride:Project` THEN 1 END) AS pride_projects,
+        count(CASE WHEN study:`metabolights:Study` THEN 1 END) AS metabolights_studies,
+        count(CASE WHEN study:`biostudies:Study` THEN 1 END) AS biostudies_studies
+    WITH exposure, gwas_studies, pride_projects, metabolights_studies, biostudies_studies,
+        [resource IN [['GWAS Catalog', gwas_studies], ['PRIDE', pride_projects], ['MetaboLights', metabolights_studies], ['BioStudies', biostudies_studies]]
+            WHERE resource[1] > 0 | resource[0]] AS resources
+    RETURN
+        exposure { .id, .`grebi:nodeId`, .`grebi:name`, `grebi:type`: labels(exposure) } AS exposure,
+        gwas_studies + pride_projects + metabolights_studies + biostudies_studies AS studies,
+        gwas_studies,
+        pride_projects,
+        metabolights_studies,
+        biostudies_studies,
+        reduce(joined = '', resource IN resources | CASE WHEN joined = '' THEN resource ELSE joined + ', ' + resource END) AS found_in
+    ORDER BY studies DESC, exposure.`grebi:nodeId`

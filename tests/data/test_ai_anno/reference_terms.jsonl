@@ -1,12 +1,34 @@
 {"id": "biostudies:E-AFMX-5", "label": "Transcription profiling of human cell lines", "category": ["biostudies:Study"]}
-{"id": "biostudies:S-BSST2", "label": "A study with an unmappable disease value", "category": ["biostudies:Study"]}
-{"id": "pride.project:PXD000001", "label": "A proteomics project", "category": ["pride:Project"]}
-{"id": "MTBLS1", "dcterms:identifier": ["metabolights:MTBLS1"], "label": "A metabolomics study", "category": ["metabolights:Study"]}
-{"id": "GCST000187", "label": "A GWAS Catalog study", "category": ["gwas:Study"], "gwas:pubmedid": ["pmid:29121268"]}
-{"id": "mondo:0005008", "label": "colorectal adenocarcinoma", "category": ["ols:Class", "biolink:Disease"]}
-{"id": "mondo:0011996", "label": "chronic myeloid leukemia", "category": ["ols:Class", "biolink:Disease"]}
+{"id": "biostudies:E-ATMX-11", "label": "A study with an unmappable disease value", "category": ["biostudies:Study"]}
+{"id": "pride.project:PRD000109", "label": "A proteomics project with an unmappable exposure", "category": ["pride:Project"]}
+{"id": "pride.project:PRD000492", "label": "Quantitative proteomic analysis of mpkCCD cells in response to long-term vasopressin exposure", "category": ["pride:Project"]}
+{"id": "MTBLS3565", "dcterms:identifier": ["metabolights:MTBLS3565"], "label": "Unique metabolism of different glucosinolates in larvae and adults of a leaf beetle specialised on Brassicaceae", "category": ["metabolights:Study"]}
+{"id": "GCST000679", "label": "A GWAS Catalog study of rheumatoid arthritis", "category": ["gwas:Study"], "gwas:disease_trait": ["Rheumatoid arthritis"], "gwas:pubmedid": ["pmid:20453842"]}
+{"id": "GCST003923", "label": "Genetic and methylation variation in the CYP2B6 gene is related to circulating p,p'-dde levels in a population-based sample.", "category": ["gwas:Study"], "gwas:disease_trait": ["DDT metabolite (p,p'-DDE levels)"], "gwas:mapped_trait": ["efo:0007886"], "gwas:pubmedid": ["pmid:27839851"]}
+{"id": "GCST005081", "label": "A GWAS Catalog study of lithium response in bipolar disorder", "category": ["gwas:Study"], "gwas:disease_trait": ["Bipolar disorder lithium response (continuous) or schizophrenia"], "gwas:mapped_trait": ["mondo:0004985", "mondo:0005090", "go:0010226"], "gwas:pubmedid": ["pmid:29121268"]}
+{"id": "GCST000470", "label": "A GWAS Catalog study of antidepressant response", "category": ["gwas:Study"], "gwas:disease_trait": ["Response to antidepressant treatment"], "gwas:mapped_trait": ["go:0036276"], "gwas:pubmedid": ["pmid:19724244"]}
+{"id": "efo:0000001", "label": "experimental factor", "category": ["ols:Class"]}
+{"id": "mondo:0000001", "label": "disease", "category": ["ols:Class", "biolink:Disease"], "biolink:broad_match": ["efo:0000001"]}
+{"id": "mondo:0004985", "label": "bipolar disorder", "category": ["ols:Class", "biolink:Disease"], "biolink:broad_match": ["mondo:0000001", "efo:0000001"]}
+{"id": "mondo:0005090", "label": "schizophrenia", "category": ["ols:Class", "biolink:Disease"], "biolink:broad_match": ["mondo:0000001", "efo:0000001"]}
+{"id": "mondo:0005008", "label": "colorectal adenocarcinoma", "category": ["ols:Class", "biolink:Disease"], "biolink:broad_match": ["mondo:0000001", "efo:0000001"]}
+{"id": "mondo:0011996", "label": "chronic myeloid leukemia", "category": ["ols:Class", "biolink:Disease"], "biolink:broad_match": ["mondo:0000001", "efo:0000001"]}
+{"id": "go:0008150", "label": "biological_process", "category": ["ols:Class"], "biolink:broad_match": ["efo:0000001"]}
+{"id": "go:0010226", "label": "response to lithium ion", "category": ["ols:Class"], "biolink:broad_match": ["go:0008150", "efo:0000001"]}
+{"id": "go:0036276", "label": "response to antidepressant", "category": ["ols:Class"], "biolink:broad_match": ["go:0008150", "efo:0000001"]}
+{"id": "efo:0007886", "label": "DDT metabolite measurement", "category": ["ols:Class"], "biolink:broad_match": ["efo:0000001"]}
+{"id": "exo:0000002", "label": "exposure event", "category": ["ols:Class"]}
+{"id": "ecto:0000231", "label": "exposure to chemical", "category": ["ols:Class"], "biolink:broad_match": ["exo:0000002"]}
+{"id": "ecto:0000509", "label": "exposure to drug", "category": ["ols:Class"], "biolink:broad_match": ["exo:0000002"]}
+{"id": "ecto:9000188", "label": "exposure to lithium(1+)", "category": ["ols:Class"], "biolink:broad_match": ["ecto:0000231", "exo:0000002"]}
+{"id": "ecto:9000281", "label": "exposure to DDT", "category": ["ols:Class"], "biolink:broad_match": ["ecto:0000231", "exo:0000002"]}
+{"id": "ecto:9000554", "label": "exposure to DDE", "category": ["ols:Class"], "biolink:broad_match": ["ecto:0000231", "exo:0000002"]}
+{"id": "ecto:9000460", "label": "exposure to vasopressin", "category": ["ols:Class"], "biolink:broad_match": ["ecto:0000231", "exo:0000002"]}
+{"id": "ecto:0900305", "label": "exposure to glucosinolate via ingestion", "category": ["ols:Class"], "biolink:broad_match": ["ecto:0000231", "exo:0000002"]}
+{"id": "ecto:9001716", "label": "exposure to antidepressant", "category": ["ols:Class"], "biolink:broad_match": ["ecto:0000509", "exo:0000002"]}
+{"id": "exo:0000056", "label": "ingestion route", "category": ["ols:Class"]}
 {"id": "ncbitaxon:1718", "label": "Corynebacterium glutamicum", "category": ["ols:Class", "biolink:OrganismTaxon"]}
 {"id": "ncbitaxon:9606", "label": "Homo sapiens", "category": ["ols:Class", "biolink:OrganismTaxon"]}
-{"id": "ecto:9000188", "label": "exposure to lithium(1+)", "category": ["ols:Class"]}
-{"id": "ecto:9000281", "label": "exposure to DDT", "category": ["ols:Class"]}
+{"id": "ncbitaxon:10090", "label": "Mus musculus", "category": ["ols:Class", "biolink:OrganismTaxon"]}
+{"id": "ncbitaxon:80249", "label": "Phaedon cochleariae", "category": ["ols:Class", "biolink:OrganismTaxon"]}
 {"id": "coho:0001292", "label": "Brigham and Women's Rheumatoid Arthritis Sequential Study", "category": ["ols:Class"]}

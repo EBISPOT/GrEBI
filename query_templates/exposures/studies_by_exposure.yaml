@@ -1,0 +1,78 @@
+title: Studies of an environmental exposure
+description: GWAS Catalog studies, PRIDE projects, MetaboLights studies and BioStudies studies whose text ai_anno mapped to the given ECTO exposure or one under it.
+question: Which [studies]{study} involve {exposure_id}?
+graphs:
+  - ebi_monarch_xspecies
+  - test_ai_anno
+topics:
+  - exposures
+  - ecto
+  - gwas_catalog
+  - metabolights
+cypher_match_fragment: |-
+  // closure-root form: exposure is the term a row is about, the queried term
+  // or one under it (one broad_match hop: it is a full closure).
+  MATCH (exposure)-[:`biolink:broad_match`*0..1]->(exposure_root)-[:sourceId]->(:Id {id: $exposure_id})
+  MATCH (record)-[annotation:`ai_anno:exposure`]->(exposure)
+  // The study is the annotated record itself (zero hops) or, where ai_anno
+  // annotated a publication's abstract, each GWAS Catalog study citing it;
+  // the publication is not a study, so it has no row of its own.
+  MATCH (study)-[:`gwas:pubmedid`*0..1]->(record)
+  WHERE study:`gwas:Study` OR study:`pride:Project` OR study:`metabolights:Study` OR study:`biostudies:Study`
+cypher_return_fragment: |-
+  RETURN DISTINCT
+      exposure { .id, .`grebi:nodeId`, .`grebi:name`, `grebi:type`: labels(exposure) } AS exposure,
+      study { .id, .`grebi:nodeId`, .`grebi:name`, `grebi:type`: labels(study) } AS study,
+      CASE
+          WHEN study:`gwas:Study` THEN 'GWAS Catalog'
+          WHEN study:`pride:Project` THEN 'PRIDE'
+          WHEN study:`metabolights:Study` THEN 'MetaboLights'
+          ELSE 'BioStudies'
+      END AS resource,
+      annotation.`ai_anno:annotated_text`[0] AS annotated_text,
+      CASE WHEN record = study THEN 'study' ELSE 'publication' END AS annotated_record,
+      annotation.edge_id AS edge_id
+cypher_count_fragment: |-
+  WITH DISTINCT exposure, study, annotation
+  RETURN count(*) AS count
+params:
+  - param_id: exposure_id
+    param_name: Exposure (ECTO term)
+    param_type: SourceId
+    values_under: 'exo:0000002'
+result_columns:
+  - column_id: exposure
+    column_type: GraphNodeId
+    id_prefixes: ['ecto:', 'exo:']
+    facet: true
+  - column_id: study
+    column_type: GraphNodeId
+    id_prefixes: ['GCST', 'pride.project:', 'MTBLS', 'biostudies:']
+  - column_id: resource
+    column_type: string
+    facet: true
+  # the words of the record that were mapped to the exposure
+  - column_id: annotated_text
+    column_type: string
+  # what ai_anno read the exposure from: the study's own record, or (GWAS
+  # Catalog only) the abstract of the publication reporting it
+  - column_id: annotated_record
+    column_type: string
+    facet: true
+  - column_id: edge_id
+    column_type: EdgeId
+examples:
+  - title: exposure to DDT
+    params:
+      exposure_id: ecto:9000281
+  - title: exposure to vasopressin
+    params:
+      exposure_id: ecto:9000460
+  - title: exposure to chemical
+    params:
+      exposure_id: ecto:0000231
+# One row per study, exposure and annotation: several phrases of one study
+# mapped to the same term give a row each, so count distinct studies rather
+# than rows. ai_anno's Nov 2026 release maps exposures for 1,269 PRIDE
+# projects, 1,205 MetaboLights studies, 3,851 BioStudies studies, 5,245 GWAS
+# Catalog studies and 1,269 GWAS publications.
