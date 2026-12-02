@@ -66,6 +66,23 @@ for root, _dirs, files in os.walk(templates_dir):
             template_files.append(os.path.join(root, name))
 template_files.sort(key=lambda p: os.path.basename(p))
 
+# Derive every query before running any: a template that cannot be derived is
+# known in seconds, and all of them at once, rather than hours in when the
+# queries ahead of it in the alphabet have run.
+underivable = []
+for file in template_files:
+    template = yaml.safe_load(open(file))
+    if gm.is_materialised(template) and gm.runs_for_subgraph(template, subgraph):
+        try:
+            gm.query_to_run(template)
+        except Exception as e:
+            underivable.append(f"{Path(file).stem}: {e}")
+if underivable:
+    for line in underivable:
+        print(f"ERROR deriving materialise query for {line}")
+    raise RuntimeError(f"{len(underivable)} query template(s) cannot be materialised: "
+                       + "; ".join(underivable))
+
 for file in template_files:
     query_id = Path(file).stem
 
