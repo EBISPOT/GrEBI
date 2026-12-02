@@ -22280,5 +22280,7 @@
   "http://purl.obolibrary.org/obo/MEDGENCUI_": "medgen:",
   "http://www.ebi.ac.uk/coho/COHO_": "coho:",
   "COHO:": "coho:",
-  "coho:": "coho:"
+  "coho:": "coho:",
+  "https://w3id.org/chemrof/": "chemrof:",
+  "http://w3id.org/chemrof/": "chemrof:"
 }

@@ -18,3 +18,13 @@ fn normalises_with_the_pipelines_prefix_map() {
         .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../../prefix_maps/prefix_map_normalise.json")).stdin("kgx_edges.jsonl").stdout("expected.jsonl")
         .run();
 }
+
+/// Metformin as OLS has published ChEBI since its release 257, ingested: the structure
+/// properties moved to https://w3id.org/chemrof/ and come out as chemrof: CURIEs, the
+/// names the subgraphs list in identifier_props to merge a chemical with its drug.
+#[test]
+fn compacts_chebis_chemrof_structure_properties() {
+    GoldenCase::new(env!("CARGO_BIN_EXE_grebi_normalise_prefixes"), "tests/golden/chebi_chemrof")
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../../prefix_maps/prefix_map_normalise.json")).stdin("chebi_ingested.jsonl").stdout("expected.jsonl")
+        .run();
+}
