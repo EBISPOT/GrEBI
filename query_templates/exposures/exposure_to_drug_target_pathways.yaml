@@ -64,19 +64,21 @@ result_columns:
   - column_id: edge_id
     column_type: EdgeId
 examples:
-  - title: exposure to citalopram
+  - title: exposure to risperidone
     params:
-      exposure_id: ecto:9000660
+      exposure_id: ecto:9000357
   - title: exposure to clopidogrel
     params:
       exposure_id: ecto:9000440
   - title: exposure to metformin
     params:
       exposure_id: ecto:9000391
-# Sized on the dev graph (Dec 2026): 159 of the 2,843 exposures under
+# Sized on the dev graph of September 2026: 159 of the 2,843 exposures under
 # exo:0000002 have a stimulus chemical with Open Targets targets, giving
 # 4,138 exposure-chemical-target-pathway rows over 336 targets and 521
-# pathways, in ~20 s. An exposure to a class of drugs (exposure to
-# antidepressant) has a role, not a molecule, as its stimulus, and an
-# exposure to an ion (exposure to lithium(1+)) is not the drug Open Targets
-# records, so neither has rows.
+# pathways, in ~20 s. The chemical and the drug are one node only where ChEBI
+# and Open Targets give the same InChIKey, so an exposure whose stimulus has
+# no structure in ChEBI has no rows: a class of drugs (exposure to
+# antidepressant), which is a role and not a molecule, and since ChEBI's
+# release 257 a racemate (exposure to citalopram). An exposure to an ion
+# (exposure to lithium(1+)) is not the drug Open Targets records.
