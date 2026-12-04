@@ -6,11 +6,13 @@ import org.junit.jupiter.api.Test;
 import uk.ac.ebi.grebi.db.GrebiPostgresClient;
 
 import java.sql.Connection;
+import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -38,18 +40,7 @@ class NodeIdentifierQueriesPostgresTest {
         assumeTrue(enabled(), "GREBI_TEST_POSTGRES not set; skipping Postgres integration test");
         pg = new GrebiPostgresClient();
         try (Connection conn = pg.getConnection(); Statement st = conn.createStatement()) {
-            st.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm");
-            st.execute("DROP TABLE IF EXISTS " + TABLE);
-            st.execute("CREATE TABLE " + TABLE + " (\"grebi:nodeId\" TEXT, \"grebi:name\" TEXT, \"grebi:type\" TEXT[],"
-                    + " \"grebi:datasources\" TEXT[], \"grebi:sourceIds\" TEXT[], \"grebi:curie\" TEXT, \"ols:curie\" TEXT)");
-            st.execute("CREATE INDEX ON " + TABLE + " USING btree (\"grebi:nodeId\")");
-            st.execute("CREATE INDEX ON " + TABLE + " USING btree (\"grebi:curie\")");
-            st.execute("CREATE INDEX ON " + TABLE + " USING btree (\"ols:curie\")");
-            st.execute("CREATE INDEX ON " + TABLE + " USING btree (\"grebi:name\")");
-            st.execute("CREATE INDEX ON " + TABLE + " USING gin (\"grebi:name\" gin_trgm_ops)");
-            st.execute("CREATE INDEX ON " + TABLE + " USING gin (\"grebi:type\")");
-            st.execute("CREATE INDEX ON " + TABLE + " USING gin (\"grebi:datasources\")");
-            st.execute("CREATE INDEX ON " + TABLE + " USING gin (\"grebi:sourceIds\")");
+            createNodesTable(st, TABLE);
             // A GWAS study and a Metabolights study, named by their titles; a
             // disease merged with a gene, under the gene's id; two EFO terms;
             // a taxon whose canonical id is its biolink name; and a nameless
@@ -65,6 +56,22 @@ class NodeIdentifierQueriesPostgresTest {
                     + "('otar:ev1', NULL, ARRAY['otar:Evidence'], ARRAY['OpenTargets'], ARRAY['otar:ev1'], 'otar:ev1', NULL)");
             st.execute("ANALYZE " + TABLE);
         }
+    }
+
+    /** An empty node table with the indexes load_postgres.py gives one. */
+    static void createNodesTable(Statement st, String table) throws Exception {
+        st.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm");
+        st.execute("DROP TABLE IF EXISTS " + table);
+        st.execute("CREATE TABLE " + table + " (\"grebi:nodeId\" TEXT, \"grebi:name\" TEXT, \"grebi:type\" TEXT[],"
+                + " \"grebi:datasources\" TEXT[], \"grebi:sourceIds\" TEXT[], \"grebi:curie\" TEXT, \"ols:curie\" TEXT)");
+        st.execute("CREATE INDEX ON " + table + " USING btree (\"grebi:nodeId\")");
+        st.execute("CREATE INDEX ON " + table + " USING btree (\"grebi:curie\")");
+        st.execute("CREATE INDEX ON " + table + " USING btree (\"ols:curie\")");
+        st.execute("CREATE INDEX ON " + table + " USING btree (\"grebi:name\")");
+        st.execute("CREATE INDEX ON " + table + " USING gin (\"grebi:name\" gin_trgm_ops)");
+        st.execute("CREATE INDEX ON " + table + " USING gin (\"grebi:type\")");
+        st.execute("CREATE INDEX ON " + table + " USING gin (\"grebi:datasources\")");
+        st.execute("CREATE INDEX ON " + table + " USING gin ((\"grebi:sourceIds\"::varchar(255)[]))");
     }
 
     @AfterAll
@@ -234,5 +241,68 @@ class NodeIdentifierQueriesPostgresTest {
         var both = pg.lookupNodes(GRAPH, List.of("GCST1"), List.of("homo sapiens"), 100);
         assertEquals(Set.of("GCST1", "biolink:Human"), Set.copyOf(nodeIds(both)));
         assertEquals(List.of(), pg.lookupNodes(GRAPH, List.of(), null, 100));
+    }
+
+    /**
+     * A source id may be any length. The InChI of a large molecule is one, of
+     * up to 4,000 characters in ChEBI, and a GIN index cannot hold a key over
+     * 2,712 bytes, which is why the index is of the first 255 characters of
+     * each id and every query compares the whole id as well. Two nodes whose
+     * ids begin alike for 3,000 characters are each found by its own.
+     */
+    @Test
+    void aSourceIdOfAnyLengthIsFoundAndToldFromOneThatBeginsAlike() throws Exception {
+        String graph = "itlongids";
+        String table = "\"nodes_" + graph + "\"";
+        var random = new Random(257);
+        String stem = "InChI=1S/" + letters(random, 3000);
+        String first = stem + letters(random, 3000);
+        String second = stem + letters(random, 3000);
+        try (Connection conn = pg.getConnection(); Statement st = conn.createStatement()) {
+            createNodesTable(st, table);
+            try {
+                try (var insert = conn.prepareStatement("INSERT INTO " + table
+                        + " VALUES (?, ?, ARRAY['ols:Class'], ARRAY['OLS.chebi'], ?, ?, NULL)")) {
+                    for (var node : List.of(List.of("chebi:1", "an RNA fragment", first), List.of("chebi:2", "another", second))) {
+                        insert.setString(1, node.get(0));
+                        insert.setString(2, node.get(1));
+                        insert.setArray(3, conn.createArrayOf("text", new String[] {node.get(0), node.get(2)}));
+                        insert.setString(4, node.get(0));
+                        insert.execute();
+                    }
+                }
+                st.execute("ANALYZE " + table);
+                var refused = assertThrows(SQLException.class,
+                        () -> st.execute("CREATE INDEX ON " + table + " USING gin (\"grebi:sourceIds\")"),
+                        "an index of the ids themselves is the one these ids cannot be in");
+                assertTrue(refused.getMessage().contains("exceeds maximum"), refused.getMessage());
+
+                assertEquals(List.of("chebi:1"), nodeIds(pg.lookupNodes(graph, List.of(first), null, 10)));
+                assertEquals(List.of("chebi:2"), nodeIds(pg.lookupNodes(graph, List.of(second), null, 10)));
+                assertEquals(Set.of("chebi:1", "chebi:2"),
+                        Set.copyOf(nodeIds(pg.lookupNodes(graph, List.of(second, "no-such-id", first), null, 10))));
+                assertEquals(List.of(), pg.lookupNodes(graph, List.of(stem), null, 10), "the beginning of an id is not the id");
+                assertEquals(List.of(), pg.lookupNodes(graph, List.of(first.substring(0, 255)), null, 10),
+                        "nor is the part of it the index holds");
+
+                var listed = pg.searchNodes(graph, null, filters("grebi:sourceIds", second), false, 0, 10);
+                assertEquals(1, listed.totalCount);
+                assertEquals(List.of("chebi:2"), nodeIds(listed));
+                assertEquals(List.of("chebi:2", second), listed.results.get(0).get("grebi:sourceIds"), "the id comes back whole");
+                assertEquals(List.of("chebi:1"), nodeIds(pg.searchNodes(graph, null, filters("grebi:sourceIds", "chebi:1"), false, 0, 10)),
+                        "and the short id beside a long one finds its node as ever");
+            } finally {
+                st.execute("DROP TABLE IF EXISTS " + table);
+            }
+        }
+    }
+
+    /** Text with no repetition for Postgres to compress, as long as asked. */
+    static String letters(Random random, int length) {
+        var text = new StringBuilder(length);
+        for (int i = 0; i < length; i++) {
+            text.append((char) ('a' + random.nextInt(26)));
+        }
+        return text.toString();
     }
 }

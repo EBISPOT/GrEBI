@@ -792,6 +792,14 @@ public class GrebiPostgresClient {
                     where.append(" AND NOT (\"").append(column).append("\" @> ?::text[])");
                     arrayParams.add(new String[] {value});
                 }
+            } else if (entry.getKey().equals("grebi:sourceIds")) {
+                // by key and by whole id, as every match on source ids is
+                var carried = sourceIdsOverlap(textArray(values));
+                var render = DSL.using(SQLDialect.POSTGRES);
+                where.append(" AND (").append(render.render(carried)).append(")");
+                for (var bound : render.extractBindValues(carried)) {
+                    arrayParams.add((String[]) bound);
+                }
             } else if (ALLOWED_NODE_ARRAY_COLUMNS.contains(entry.getKey())) {
                 where.append(" AND \"").append(entry.getKey()).append("\" && ?::text[]");
                 arrayParams.add(values.toArray(new String[0]));
@@ -1098,6 +1106,35 @@ public class GrebiPostgresClient {
     }
 
     /**
+     * What the index of the source ids holds of each: its first 255
+     * characters, which this cast cuts an id to. A source id may be any
+     * length (the InChI of a large molecule is one, of up to 4,000
+     * characters) and a GIN key may not be, so load_postgres.py indexes
+     * "grebi:sourceIds"::varchar(255)[] and the cast is written here as it is
+     * there (SOURCE_ID_KEY_CHARS): the planner takes the index for that
+     * expression and no other.
+     */
+    private static final String SOURCE_ID_KEYS = "varchar(255)[]";
+
+    /**
+     * The node carries the identifier: its key is among the keys of the
+     * node's source ids, which the index answers, and the identifier itself
+     * is among the source ids, which tells apart two that begin alike. A
+     * database loaded before the index held keys has its index on the ids
+     * themselves, and there the second half is the indexed one.
+     */
+    private static Condition sourceIdsContain(Field<?> id) {
+        return condition("{0}::" + SOURCE_ID_KEYS + " @> ARRAY[{1}]::" + SOURCE_ID_KEYS, NODE_SOURCE_IDS, id)
+                .and(condition("{0} @> ARRAY[{1}]::text[]", NODE_SOURCE_IDS, id));
+    }
+
+    /** The node carries any of the identifiers, asked as {@link #sourceIdsContain} asks for one. */
+    private static Condition sourceIdsOverlap(Field<String[]> ids) {
+        return condition("{0}::" + SOURCE_ID_KEYS + " && {1}::" + SOURCE_ID_KEYS, NODE_SOURCE_IDS, ids)
+                .and(condition("{0} && {1}::text[]", NODE_SOURCE_IDS, ids));
+    }
+
+    /**
      * The nodes whose source ids include any of the identifiers, by one GIN
      * probe per identifier. One overlap (&&) with the whole array would ask
      * the same, but the column has no element statistics, so the planner
@@ -1110,7 +1147,7 @@ public class GrebiPostgresClient {
         var probe = unnest(ids).as("probe", "id");
         return selectDistinct(NODE_REF_FIELDS)
                 .from(probe)
-                .join(tbl).on(condition("{0} @> ARRAY[{1}]::text[]", NODE_SOURCE_IDS, probe.field("id")));
+                .join(tbl).on(sourceIdsContain(probe.field("id")));
     }
 
     /** The nodes the condition picks; meant for one a btree index answers. */
@@ -1263,12 +1300,9 @@ public class GrebiPostgresClient {
         if (wanted.length == 0) {
             return roots;
         }
-        try (PreparedStatement ps = conn.prepareStatement(
-                "SELECT \"grebi:nodeId\" FROM " + dsl().render(nodesTable(graph)) + " WHERE \"grebi:sourceIds\" && ?")) {
-            ps.setArray(1, conn.createArrayOf("text", wanted));
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) roots.add(rs.getString(1));
-            }
+        for (var record : DSL.using(conn, SQLDialect.POSTGRES).select(NODE_ID).from(nodesTable(graph))
+                .where(sourceIdsOverlap(val(wanted))).fetch()) {
+            roots.add(record.get(NODE_ID));
         }
         return roots;
     }
@@ -1827,16 +1861,12 @@ public class GrebiPostgresClient {
      */
     private Set<String> closureNodeIdSet(Connection conn, String graph, String closure, String queriedCurie)
             throws SQLException {
-        String nodesTbl = "\"nodes_" + graph + "\"";
         String edgesTbl = "\"edges_" + graph + "\"";
 
         List<String> pnodes = new ArrayList<>();
-        try (PreparedStatement ps = conn.prepareStatement(
-                "SELECT \"grebi:nodeId\" FROM " + nodesTbl + " WHERE \"grebi:sourceIds\" && ?")) {
-            ps.setArray(1, conn.createArrayOf("text", new String[]{queriedCurie}));
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) pnodes.add(rs.getString(1));
-            }
+        for (var record : DSL.using(conn, SQLDialect.POSTGRES).select(NODE_ID).from(nodesTable(graph))
+                .where(sourceIdsContain(val(queriedCurie))).fetch()) {
+            pnodes.add(record.get(NODE_ID));
         }
         if (pnodes.isEmpty()) {
             return Set.of();

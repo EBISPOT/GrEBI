@@ -164,6 +164,11 @@ def list_query_tables(sg: str, psql_base: list[str] | None = None) -> list[str]:
 # Index creation
 # ---------------------------------------------------------------------------
 
+# The characters of a source id its index holds. At four bytes a character
+# they stay well under the 2,712 bytes a GIN key may be, whatever the id.
+# GrebiPostgresClient.SOURCE_ID_KEYS is the same number.
+SOURCE_ID_KEY_CHARS = 255
+
 def create_indexes_for_subgraph(
     sg: str,
     nodes_cols_file: str,
@@ -226,7 +231,17 @@ def create_indexes_for_subgraph(
     stmts.append(f'CREATE INDEX "idx_nodes_{sg}_name_lower" ON "nodes_{sg}" USING btree (lower("grebi:name"));')
     stmts.append(f'CREATE INDEX "idx_nodes_{sg}_type_gin" ON "nodes_{sg}" USING gin ("grebi:type");')
     stmts.append(f'CREATE INDEX "idx_nodes_{sg}_datasources_gin" ON "nodes_{sg}" USING gin ("grebi:datasources");')
-    stmts.append(f'CREATE INDEX "idx_nodes_{sg}_sourceIds_gin" ON "nodes_{sg}" USING gin ("grebi:sourceIds");')
+    # A source id may be any length: the InChI of a large molecule is one, and
+    # ChEBI has them up to 4,000 characters. A GIN index stores every element
+    # of the array as a key, and a key over a third of a page fails the build
+    # ("index row size 2784 exceeds maximum 2712"), so the index holds the
+    # first SOURCE_ID_KEY_CHARS characters of each id, which is what the cast
+    # cuts them to. An id that short is its own key, as it always was. The API
+    # asks for the key and for the whole id together
+    # (GrebiPostgresClient.sourceIdsContain, sourceIdsOverlap), writing the
+    # cast exactly as it is here, which is how the planner finds this index.
+    stmts.append(f'CREATE INDEX "idx_nodes_{sg}_sourceIds_gin" ON "nodes_{sg}" '
+                 f'USING gin (("grebi:sourceIds"::varchar({SOURCE_ID_KEY_CHARS})[]));')
 
     # Embedding indexes from column definitions
     with open(nodes_cols_file) as f:

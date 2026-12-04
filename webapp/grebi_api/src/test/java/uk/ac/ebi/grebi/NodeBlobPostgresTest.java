@@ -49,7 +49,7 @@ class NodeBlobPostgresTest {
             st.execute("DROP TABLE IF EXISTS " + NODES);
             st.execute("CREATE TABLE " + NODES + " (\"grebi:nodeId\" TEXT, \"grebi:name\" TEXT, \"grebi:type\" TEXT[],"
                     + " \"grebi:datasources\" TEXT[], \"grebi:sourceIds\" TEXT[], \"grebi:curie\" TEXT, \"ols:curie\" TEXT)");
-            st.execute("CREATE INDEX ON " + NODES + " USING gin (\"grebi:sourceIds\")");
+            st.execute("CREATE INDEX ON " + NODES + " USING gin ((\"grebi:sourceIds\"::varchar(255)[]))");
             st.execute("INSERT INTO " + NODES + " VALUES "
                     + "('hub', 'APOE', ARRAY['biolink:Gene'], ARRAY['STRING'], ARRAY['hub','hgnc:613'], 'hub', NULL),"
                     + "('blobless', 'a node with no blob', ARRAY['biolink:Gene'], ARRAY['STRING'], ARRAY['blobless'], 'blobless', NULL)");
