@@ -6,13 +6,14 @@ import QueryTopic from "../../model/QueryTopic";
 import {get, getPaginated} from "../../app/api";
 import NodeSelectorBox from "../NodeSelectorBox";
 import { Box, Typography, FormControl, TextField, InputLabel, Button, Table, TableBody, TableCell, TableRow } from "@mui/material";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import GraphNodeRef from "../../model/GraphNodeRef";
 import InputBadge from "./InputBadge";
 import ResultsTable from "./ResultsTable";
 import TabbedSourceView from "./TabbedSourceView";
 import query2code from "./query2code";
 import ErrorMessage from "../ErrorMessage";
+import { axisColumns } from "./matrix";
 import React from "react";
 
 
@@ -207,7 +208,14 @@ return (
     </Box>
 
     {paramValuesSubmitted !== undefined && <Fragment>
-      <Typography variant="h5" gutterBottom>Results</Typography>
+      <div className="flex items-baseline gap-4">
+        <Typography variant="h5" gutterBottom>Results</Typography>
+        {/* the same rows pivoted over two of their columns, for a template that has two to pivot over */}
+        {axisColumns(queryTemplate.result_columns).length >= 2 &&
+          <Link className="link-default text-sm" to={`/graphs/${graph}/queries/${queryTemplate.id}/matrix?${new URLSearchParams(paramValuesSubmitted)}`}>
+            Matrix
+          </Link>}
+      </div>
       <ResultsTable graph={graph} queryId={queryTemplate.id} params={paramValuesSubmitted} resultColumns={queryTemplate.result_columns} materialised={!!queryTemplate.materialised} />
     </Fragment>}
   </Fragment>

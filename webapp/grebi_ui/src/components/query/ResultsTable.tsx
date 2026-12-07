@@ -10,6 +10,7 @@ import { Download, Info } from "@mui/icons-material";
 import OutputBadge from "../query/OutputBadge";
 import EdgeMetadataDialog from "./EdgeMetadataDialog";
 import ErrorMessage from "../ErrorMessage";
+import FacetPanel, { Facets, Selections, appendNarrowing, toggleSelection } from "./FacetPanel";
 
 interface ResultsTableProps {
   graph: string;
@@ -19,16 +20,15 @@ interface ResultsTableProps {
   // When true (a materialised template) show the free-text filter box; facets are
   // rendered whenever the backend returns them (materialised full templates only).
   materialised?: boolean;
+  // The narrowing the table starts with, and goes back to for a new query:
+  // the rows behind a cell of the matrix are the query's rows narrowed to it.
+  initialSelections?: Selections;
+  initialFreeText?: string;
 }
 
-// Facet selections: result column -> the values ticked. Values ticked in one
-// column are alternatives; columns combine. Sent as repeated `<column>=<value>`
-// query params, which the API honours on the materialised path.
-type Selections = Record<string, string[]>;
+const NO_SELECTIONS: Selections = {};
 
-const FILTER_DEBOUNCE_MS = 350;
-
-export default function ResultsTable({ graph, queryId, params, resultColumns, materialised }: ResultsTableProps) {
+export default function ResultsTable({ graph, queryId, params, resultColumns, materialised, initialSelections, initialFreeText }: ResultsTableProps) {
   const [data, setData] = useState<any[]>([]);
   const [dataCount, setDataCount] = useState<number>(0);
   const [loading, setLoading] = useState(false);
@@ -36,10 +36,11 @@ export default function ResultsTable({ graph, queryId, params, resultColumns, ma
   const [rowsPerPage, setRowsPerPage] = useState(10);
   const [sortColumn, setSortColumn] = useState<string>('');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
-  const [freeTextInput, setFreeTextInput] = useState<string>('');
-  const [freeText, setFreeText] = useState<string>('');   // applied value
-  const [selections, setSelections] = useState<Selections>({});
-  const [facets, setFacets] = useState<Record<string, Record<string, number>>>({});
+  const [freeText, setFreeText] = useState<string>(initialFreeText || '');   // applied value
+  // what the table was given to start with, kept as it was on the first render
+  const [startingSelections] = useState<Selections>(initialSelections || NO_SELECTIONS);
+  const [selections, setSelections] = useState<Selections>(startingSelections);
+  const [facets, setFacets] = useState<Facets>({});
   const [edgeMetadata, setEdgeMetadata] = useState<{edgeId: string | null} | null>(null);
   const [error, setError] = useState<any>(null);
   // Serial of the latest request, so a slow earlier response cannot overwrite
@@ -55,12 +56,7 @@ export default function ResultsTable({ graph, queryId, params, resultColumns, ma
         p.set(key, value);
       }
     });
-    if (freeText) {
-      p.set('q', freeText);
-    }
-    Object.entries(selections).forEach(([col, values]) => {
-      values.forEach(v => p.append(col, v));
-    });
+    appendNarrowing(p, freeText, selections);
     return p;
   }
 
@@ -107,18 +103,16 @@ export default function ResultsTable({ graph, queryId, params, resultColumns, ma
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params, page, rowsPerPage, sortColumn, sortDir, freeText, selections]);
 
-  // A new query (or new inputs) starts from an unnarrowed table.
+  // A new query (or new inputs) starts from the table as it was given: unnarrowed, as a rule.
   useEffect(() => {
-    setSelections(prev => Object.keys(prev).length > 0 ? {} : prev);
+    setSelections(prev => {
+      const unnarrowed = Object.keys(prev).length === 0 && Object.keys(startingSelections).length === 0;
+      return unnarrowed ? prev : startingSelections;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params, queryId]);
 
-  // Filter as you type, after a short pause; Enter applies straight away.
-  useEffect(() => {
-    const t = setTimeout(() => applyFreeText(freeTextInput), FILTER_DEBOUNCE_MS);
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [freeTextInput]);
-
+  // What was typed in the filter box, after its pause or on Enter.
   function applyFreeText(value: string) {
     const v = value.trim();
     if (v === freeText) {
@@ -128,23 +122,12 @@ export default function ResultsTable({ graph, queryId, params, resultColumns, ma
     setFreeText(v);
   }
 
-  function toggleSelection(col: string, value: string) {
-    setSelections(prev => {
-      const current = prev[col] || [];
-      const next = current.includes(value) ? current.filter(v => v !== value) : [...current, value];
-      const out = { ...prev };
-      if (next.length > 0) {
-        out[col] = next;
-      } else {
-        delete out[col];
-      }
-      return out;
-    });
+  function toggle(col: string, value: string) {
+    setSelections(prev => toggleSelection(prev, col, value));
     setPage(0);
   }
 
   function clearNarrowing() {
-    setFreeTextInput('');
     setFreeText('');
     setSelections({});
     setPage(0);
@@ -211,32 +194,6 @@ export default function ResultsTable({ graph, queryId, params, resultColumns, ma
     }
   }));
 
-  // Facet columns in result-column order: those with a breakdown, plus any
-  // whose ticked values must stay visible even when the breakdown is empty.
-  const facetColumns = Array.from(new Set([
-    ...resultColumns.map(c => c.column_id),
-    ...Object.keys(facets || {}),
-    ...Object.keys(selections)
-  ])).filter(col =>
-    (facets[col] && Object.keys(facets[col]).length > 0) || (selections[col] || []).length > 0
-  );
-
-  // A column's values with counts; ticked values outside the top-N breakdown
-  // are listed without a count so they can be unticked.
-  function facetValues(col: string): [string, number | undefined][] {
-    const counts = facets[col] || {};
-    const rows: [string, number | undefined][] = Object.entries(counts);
-    for (const v of selections[col] || []) {
-      if (!(v in counts)) {
-        rows.push([v, undefined]);
-      }
-    }
-    return rows;
-  }
-
-  const hasNarrowing = !!freeText || Object.keys(selections).length > 0;
-  const showSidebar = !!materialised || facetColumns.length > 0;
-
   return (
 <>
   <EdgeMetadataDialog
@@ -248,54 +205,16 @@ export default function ResultsTable({ graph, queryId, params, resultColumns, ma
 
   <div className="mt-4 flex flex-col lg:flex-row gap-6 items-start">
 
-    {showSidebar &&
-      <aside className="w-full lg:w-72 shrink-0 border border-gray-200 rounded p-3 text-sm">
-        <div className="flex items-center justify-between mb-2">
-          <span className="font-bold">Filter results</span>
-          {hasNarrowing &&
-            <button
-              className="text-xs text-link-default hover:text-link-dark"
-              onClick={clearNarrowing}
-            >
-              Clear all
-            </button>}
-        </div>
-        {materialised &&
-          <input
-            type="text"
-            value={freeTextInput}
-            onChange={(e) => setFreeTextInput(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') applyFreeText(freeTextInput); }}
-            placeholder="Filter results…"
-            className="border border-gray-300 rounded px-2 py-1 text-sm w-full mb-3"
-          />}
-        {facetColumns.map(col =>
-          <div key={col} className="mb-3">
-            <div className="mb-1"><OutputBadge size="xs">{col}</OutputBadge></div>
-            <div className="max-h-56 overflow-y-auto pr-1">
-              {facetValues(col).map(([value, cnt]) => {
-                const ticked = (selections[col] || []).includes(value);
-                return (
-                  <label
-                    key={value}
-                    className="flex items-center gap-2 py-0.5 rounded cursor-pointer hover:bg-neutral-50"
-                    title={value}
-                  >
-                    <input
-                      type="checkbox"
-                      className="shrink-0"
-                      checked={ticked}
-                      onChange={() => toggleSelection(col, value)}
-                    />
-                    <span className={`truncate flex-1 ${ticked ? 'font-bold' : ''}`}>{value}</span>
-                    {cnt !== undefined &&
-                      <span className="text-neutral-500 tabular-nums">{cnt}</span>}
-                  </label>
-                );
-              })}
-            </div>
-          </div>)}
-      </aside>}
+    <FacetPanel
+      columns={resultColumns.map(c => c.column_id)}
+      facets={facets}
+      selections={selections}
+      freeText={freeText}
+      showFreeText={!!materialised}
+      onFreeText={applyFreeText}
+      onToggle={toggle}
+      onClear={clearNarrowing}
+    />
 
     <div className="relative flex-1 min-w-0 w-full min-h-[10rem]">
 

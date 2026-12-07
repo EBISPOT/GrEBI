@@ -189,6 +189,35 @@ describe('ResultsTable narrowing, sorting and export', () => {
     expect(screen.queryByText('Loading results...')).toBeNull()
   })
 
+  it('starts from the narrowing it is given, and goes back to it for a new query', async () => {
+    const { rerender } = renderTable({ materialised: true, initialSelections: { chemical: ['glucose'], study: ['Study one'] }, initialFreeText: 'mtbls' })
+    await screen.findAllByRole('link', { name: 'glucose' })
+    // one request, already narrowed
+    expect(api.getPaginated).toHaveBeenCalledTimes(1)
+    expect(lastParams().toString()).toBe('chemical_id=chebi%3A17234&q=mtbls&chemical=glucose&study=Study+one&page=0&size=10&resolve=false')
+    expect(facetCheckbox('glucose')).toBeChecked()
+    expect(facetCheckbox('Study one')).toBeChecked()
+    expect(screen.getByPlaceholderText('Filter results…')).toHaveValue('mtbls')
+
+    // the narrowing is the user's to change
+    fireEvent.click(facetCheckbox('Study one'))
+    await waitFor(() => expect(lastParams().has('study')).toBe(false))
+    expect(lastParams().getAll('chemical')).toEqual(['glucose'])
+
+    rerender(
+      <MemoryRouter>
+        <ResultsTable graph="g" queryId="other_query" params={params} resultColumns={columns} materialised initialSelections={{ chemical: ['ignored'] }} />
+      </MemoryRouter>
+    )
+    await waitFor(() => expect(api.getPaginated.mock.calls.at(-1)![0]).toBe('api/v1/graphs/g/query/other_query'))
+    await waitFor(() => expect(lastParams().getAll('study')).toEqual(['Study one']))
+    expect(lastParams().getAll('chemical')).toEqual(['glucose'])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear all' }))
+    await waitFor(() => expect(lastParams().has('chemical')).toBe(false))
+    expect(lastParams().has('q')).toBe(false)
+  })
+
   it('drops the facet selection when the query changes', async () => {
     const { rerender } = renderTable()
     await screen.findAllByRole('link', { name: 'glucose' })

@@ -17,6 +17,8 @@ Each graph has its own query templates: the questions its datasources can answer
 
 <query-template id="disease_to_genes" graph="dismech" disease_id="mondo:0005002" />
 
+The results of a query can also be read as a matrix. The **Matrix** link beside the results pivots them over two of their columns: a row for each value of one, a column for each value of the other, and in each cell the number of results that have both, or of the distinct values of a third column among them, such as the studies behind a set of associations. Cells are coloured by how many they hold; a cell opens the results it stands for, and the matrix narrows with the same filters as the table. Where there are more rows or columns than are shown, those with the greatest totals come first. The API serves the same matrix at `/api/v1/graphs/{graph}/query/{templateId}/matrix`, where `rows` and `columns` name the two result columns, `cells` what a cell holds (`count`, `distinct:<column>` or `sum:<column>`) and the template's parameters are given as for the query, and as a CSV table at `…/matrix.csv`; the [API reference](#api-reference) has the details. A matrix can be embedded in another website with [`<grebi-matrix>`](#embedding-widgets).
+
 ## Using the GrEBI API
 
 The [API reference](#api-reference) lists every endpoint with its parameters, from the OpenAPI description the API serves at `/api/v1/openapi.json`. The examples below show the common calls in context.

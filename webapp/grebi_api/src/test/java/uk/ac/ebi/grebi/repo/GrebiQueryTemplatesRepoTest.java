@@ -125,6 +125,29 @@ class GrebiQueryTemplatesRepoTest {
         assertEquals("mondo:", disease.id_prefixes.get(0), "a disease is named by its MONDO id");
     }
 
+    /**
+     * The two matrices of the Exposures Portal, exposures by trait and by
+     * resource, each cell the studies of both: their templates must go on
+     * returning the columns these pivot over.
+     */
+    @Test
+    void theExposureTemplatesGiveThePortalsMatrices() throws IOException {
+        Path templates = Path.of("..", "..", "query_templates");
+        org.junit.jupiter.api.Assumptions.assumeTrue(Files.isDirectory(templates), "run from a checkout of the repository");
+        List<QueryTemplate> loaded = GrebiQueryTemplatesRepo.loadQueryTemplates(templates.toString());
+
+        for (String[] matrix : new String[][]{
+                {"gwas_studies_by_trait_and_exposure", "exposure", "trait", "distinct:study"},
+                {"studies_by_exposure", "exposure", "resource", "distinct:study"}}) {
+            var template = loaded.stream().filter(t -> t.id.equals(matrix[0])).findFirst().orElseThrow();
+            var request = uk.ac.ebi.grebi.MatrixRequest.parse(
+                java.util.Map.of("rows", List.of(matrix[1]), "columns", List.of(matrix[2]), "cells", List.of(matrix[3])),
+                column -> template.result_columns.stream().filter(c -> c.column_id.equals(column)).findFirst()
+                    .map(c -> c.column_type).orElse(null));
+            assertEquals(matrix[3], request.cellsKind(), matrix[0]);
+        }
+    }
+
     @Test
     void aNodeColumnCanSayWhichIdentifiersItIsAbout(@TempDir Path dir) throws IOException {
         write(dir, "a.yaml", "title: Good\nquestion: q\ntopics: [t]\nresult_columns:\n"
@@ -135,6 +158,44 @@ class GrebiQueryTemplatesRepoTest {
 
         assertEquals(List.of("mondo:", "efo:"), columns.get(0).id_prefixes);
         assertNull(columns.get(1).id_prefixes);
+    }
+
+    private static final String WITH_COLUMNS = "title: Good\nquestion: q\ntopics: [t]\nresult_columns:\n"
+        + "  - column_id: exposure\n    column_type: GraphNodeId\n"
+        + "  - column_id: resource\n    column_type: string\n"
+        + "  - column_id: study\n    column_type: GraphNodeId\n"
+        + "  - column_id: score\n    column_type: float\n";
+
+    @Test
+    void aTemplateCanNameTheAxesItsMatrixOpensWith(@TempDir Path dir) throws IOException {
+        write(dir, "a.yaml", WITH_COLUMNS + "matrix:\n  rows: exposure\n  columns: resource\n  cells: distinct:study\n");
+        write(dir, "b.yaml", WITH_COLUMNS + "matrix:\n  rows: exposure\n  columns: resource\n");
+        write(dir, "c.yaml", WITH_COLUMNS);
+
+        var loaded = GrebiQueryTemplatesRepo.loadQueryTemplates(dir.toString());
+
+        assertEquals("exposure", loaded.get(0).matrix.rows);
+        assertEquals("resource", loaded.get(0).matrix.columns);
+        assertEquals("distinct:study", loaded.get(0).matrix.cells);
+        assertNull(loaded.get(1).matrix.cells, "a cell counts rows unless the template says otherwise");
+        assertNull(loaded.get(2).matrix);
+    }
+
+    @Test
+    void aMatrixHintTheEndpointWouldRefuseIsDroppedAndTheTemplateKept(@TempDir Path dir) throws IOException {
+        write(dir, "a.yaml", WITH_COLUMNS + "matrix:\n  rows: exposure\n  columns: score\n");
+        write(dir, "b.yaml", WITH_COLUMNS + "matrix:\n  rows: exposure\n  columns: nope\n");
+        write(dir, "c.yaml", WITH_COLUMNS + "matrix:\n  rows: exposure\n");
+        write(dir, "d.yaml", WITH_COLUMNS + "matrix:\n  rows: exposure\n  columns: resource\n  cells: sum:study\n");
+        // a key the hint does not have is, as anywhere in a template, a template that does not load
+        write(dir, "e.yaml", WITH_COLUMNS + "matrix:\n  rows: exposure\n  columns: resource\n  bins: [1, 2]\n");
+
+        var loaded = GrebiQueryTemplatesRepo.loadQueryTemplates(dir.toString());
+
+        assertEquals(List.of("a", "b", "c", "d"), loaded.stream().map(t -> t.id).toList());
+        for (var template : loaded) {
+            assertNull(template.matrix, template.id);
+        }
     }
 
     @Test

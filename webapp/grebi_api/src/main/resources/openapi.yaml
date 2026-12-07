@@ -395,6 +395,85 @@ paths:
               schema: { type: string }
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/v1/graphs/{graph}/query/{templateId}/matrix:
+    parameters:
+      - $ref: "#/components/parameters/matrixGraph"
+      - $ref: "#/components/parameters/matrixTemplateId"
+    get:
+      tags: [Queries]
+      summary: A query template's rows as a matrix
+      description: |
+        A pivot of the template's rows over two of its result columns: `rows` and `columns` name
+        them, and each cell counts the rows behind it, or the distinct values of a third column
+        among them, or sums one. The headers of each axis come greatest total first, then by name
+        and by key, and only the first `maxRows` and `maxColumns` of them are returned; `omitted`
+        says how many more there are. Cells without a value are left out.
+
+        The rows are those the template returns for its parameters, which are given as on
+        `/query/{templateId}`. A template materialised as a typed table is pivoted in PostgreSQL
+        and takes the same narrowing as a query: a query parameter naming a result column selects
+        rows by that column's value (repeatable for alternatives; a node by its name, as the
+        matrix shows it) and `q` narrows by free text. The value counts of the template's facet columns over the rows the
+        matrix is made from come back in `facetFieldToCounts`. A template without a table is run
+        live and pivoted over its first 10,000 rows, with `truncated` saying whether it has more,
+        and cannot be narrowed.
+      operationId: queryMatrix
+      parameters:
+        - $ref: "#/components/parameters/matrixRows"
+        - $ref: "#/components/parameters/matrixColumns"
+        - $ref: "#/components/parameters/matrixCells"
+        - $ref: "#/components/parameters/matrixMaxRows"
+        - $ref: "#/components/parameters/matrixMaxColumns"
+        - $ref: "#/components/parameters/matrixTemplateParameter"
+        - name: q
+          in: query
+          description: Free text to narrow the rows by (materialised typed tables only).
+          schema: { type: string, maxLength: 4096 }
+      responses:
+        "200":
+          description: The matrix.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Matrix" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/graphs/{graph}/query/{templateId}/matrix.csv:
+    parameters:
+      - $ref: "#/components/parameters/matrixGraph"
+      - $ref: "#/components/parameters/matrixTemplateId"
+    get:
+      tags: [Queries]
+      summary: A query template's rows as a matrix, as CSV
+      description: |
+        The matrix of `/query/{templateId}/matrix`, with the same parameters, as a wide table: a
+        line per row of the matrix, holding the row's key (under the name of the `rows` column)
+        and its name (`_name`), then a cell under each column of the matrix, empty where the
+        matrix has no value. The columns are headed by their names; where two share a name, each
+        has its key after it in brackets.
+      operationId: queryMatrixCsv
+      parameters:
+        - $ref: "#/components/parameters/matrixRows"
+        - $ref: "#/components/parameters/matrixColumns"
+        - $ref: "#/components/parameters/matrixCells"
+        - $ref: "#/components/parameters/matrixMaxRows"
+        - $ref: "#/components/parameters/matrixMaxColumns"
+        - $ref: "#/components/parameters/matrixTemplateParameter"
+        - name: q
+          in: query
+          description: Free text to narrow the rows by (materialised typed tables only).
+          schema: { type: string, maxLength: 4096 }
+      responses:
+        "200":
+          description: The table, under a header line.
+          content:
+            text/csv:
+              schema: { type: string }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
 
   /api/v1/graphs/{graph}/nodes:
     parameters:
@@ -1071,6 +1150,62 @@ components:
       name: sortDir
       in: query
       schema: { type: string, enum: [asc, desc], default: asc }
+    # The matrix's examples are of one request that works as a whole: GWAS
+    # studies by the kind of T cell and the trait, on the graph that has them.
+    matrixGraph:
+      name: graph
+      in: path
+      required: true
+      description: The graph, one of those `/api/v1/graphs` lists.
+      schema: { type: string }
+      example: ebi_monarch_xspecies
+    matrixTemplateId:
+      name: templateId
+      in: path
+      required: true
+      description: The template's `id`, as `/query_templates` lists them.
+      schema: { type: string }
+      example: gwas_by_cell_type
+    matrixTemplateParameter:
+      name: cell_type_id
+      in: query
+      description: An example of a template parameter (`gwas_by_cell_type` takes `cell_type_id`); each template lists its own.
+      schema: { type: string }
+      example: "cl:0000084"
+    matrixRows:
+      name: rows
+      in: query
+      required: true
+      description: The result column whose values are the rows of the matrix, a `GraphNodeId`, `string` or `DatasourceList` column. A row of the query with several datasources counts under each of them.
+      schema: { type: string }
+      example: cell_type
+    matrixColumns:
+      name: columns
+      in: query
+      required: true
+      description: The result column whose values are the columns of the matrix; as `rows`, and a different column.
+      schema: { type: string }
+      example: trait
+    matrixCells:
+      name: cells
+      in: query
+      description: |
+        What a cell holds: `count`, the rows of the query behind it; `distinct:<column>`, the
+        distinct values of a `GraphNodeId` or `string` column among them (a node counts once
+        however many rows it has); `sum:<column>`, the sum of an `int` or `float` column, leaving
+        out values that are not numbers.
+      schema: { type: string, default: count }
+      example: "distinct:study_accession"
+    matrixMaxRows:
+      name: maxRows
+      in: query
+      description: How many rows to return, those with the greatest totals.
+      schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+    matrixMaxColumns:
+      name: maxColumns
+      in: query
+      description: How many columns to return, those with the greatest totals.
+      schema: { type: integer, minimum: 1, maximum: 100, default: 30 }
     nodeTypeFilter:
       name: grebi:type
       in: query
@@ -1383,7 +1518,60 @@ components:
               params:
                 type: object
                 additionalProperties: { type: string }
+        matrix:
+          type: object
+          description: The axes the template's matrix view opens with, when the template names them; they are the `rows`, `columns` and `cells` of `/query/{templateId}/matrix`.
+          properties:
+            rows: { type: string }
+            columns: { type: string }
+            cells: { type: string }
       required: [id]
+    MatrixHeader:
+      type: object
+      description: One value of an axis column.
+      properties:
+        key: { type: string, description: "The node id of a node column's value, which its page and the node endpoint take; otherwise the value itself." }
+        name: { type: string, description: "What to show, and what narrows a query to this value: the node's name (its id, for a node without one), or the value." }
+        total: { type: number, description: "The sum of the header's cells over the whole other axis, the part beyond `maxRows` or `maxColumns` included." }
+      required: [key, name, total]
+    Matrix:
+      type: object
+      description: A pivot of a query template's rows over two of its result columns.
+      properties:
+        rows:
+          type: array
+          description: The values of the `rows` column, greatest total first, then by name and by key.
+          items: { $ref: "#/components/schemas/MatrixHeader" }
+        columns:
+          type: array
+          description: The values of the `columns` column, in the same order.
+          items: { $ref: "#/components/schemas/MatrixHeader" }
+        cells:
+          type: array
+          description: The cells that have a value, by row and then column.
+          items:
+            type: object
+            properties:
+              row: { type: integer, description: "The position of the cell's row in `rows`, from 0" }
+              column: { type: integer, description: "The position of its column in `columns`, from 0" }
+              value: { type: number }
+            required: [row, column, value]
+        omitted:
+          type: object
+          description: How many values of each axis are left out, beyond `maxRows` and `maxColumns`.
+          properties:
+            rows: { type: integer }
+            columns: { type: integer }
+          required: [rows, columns]
+        cells_kind: { type: string, description: "What a cell holds, as `cells` asked: `count`, `distinct:<column>` or `sum:<column>`." }
+        facetFieldToCounts:
+          type: object
+          description: Per facet column of the template, how many of the rows the matrix is made from have each value; empty for a template without a materialised table, and when more than 200,000 rows match.
+          additionalProperties:
+            type: object
+            additionalProperties: { type: integer }
+        truncated: { type: boolean, description: "Only for a template without a materialised table: whether the live run has more rows than the 10,000 the matrix is made from." }
+      required: [rows, columns, cells, omitted, cells_kind, facetFieldToCounts]
     Table:
       type: object
       description: A materialised table, as a release publishes it.

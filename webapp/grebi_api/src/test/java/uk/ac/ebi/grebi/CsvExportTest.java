@@ -33,6 +33,33 @@ class CsvExportTest {
     }
 
     @Test
+    void aMatrixIsAWideTableWithEmptyCellsWhereItHasNoValue() throws Exception {
+        var matrix = new Matrix("sum:score");
+        matrix.rows.add(new Matrix.Header("ecto:1", "exposure to 2,4-D", 5.5));
+        matrix.rows.add(new Matrix.Header("ecto:2", "smoking", 2.0));
+        // two nodes of one name are told apart by their keys
+        matrix.columns.add(new Matrix.Header("mondo:1", "asthma", 4.0));
+        matrix.columns.add(new Matrix.Header("efo:1", "asthma", 2.5));
+        matrix.columns.add(new Matrix.Header("mondo:2", "COPD", 1.0));
+        matrix.cells.add(new Matrix.Cell(0, 0, 4.0));
+        matrix.cells.add(new Matrix.Cell(0, 1, 0.5));
+        matrix.cells.add(new Matrix.Cell(0, 2, 1.0));
+        matrix.cells.add(new Matrix.Cell(1, 1, 2L));
+
+        var out = new StringWriter();
+        CsvExport.writeMatrix(out, matrix, "exposure");
+        assertEquals("""
+            exposure,exposure_name,asthma (mondo:1),asthma (efo:1),COPD
+            ecto:1,"exposure to 2,4-D",4,0.5,1
+            ecto:2,smoking,,2,
+            """, out.toString());
+
+        var empty = new StringWriter();
+        CsvExport.writeMatrix(empty, new Matrix("count"), "exposure");
+        assertEquals("exposure,exposure_name\n", empty.toString());
+    }
+
+    @Test
     void nodesStreamPageByPageUntilAShortPage() throws Exception {
         var asked = new ArrayList<Integer>();
         var out = new StringWriter();

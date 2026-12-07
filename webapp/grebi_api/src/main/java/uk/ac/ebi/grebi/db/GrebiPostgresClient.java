@@ -8,6 +8,8 @@ import com.google.gson.stream.JsonReader;
 import com.google.gson.reflect.TypeToken;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
+import uk.ac.ebi.grebi.Matrix;
+import uk.ac.ebi.grebi.MatrixRequest;
 import uk.ac.ebi.grebi.ResourceLimits;
 import org.jooq.*;
 import org.jooq.conf.ParamType;
@@ -1608,8 +1610,9 @@ public class GrebiPostgresClient {
      * One facet selection as a jOOQ condition: the row's value in `col` is any
      * of `values`. Several values in one column are alternatives (OR); the
      * selections on different columns AND together in the WHERE. A node column
-     * filters on its stored display name (the value its facet breakdown shows),
-     * a datasource list on array overlap.
+     * filters on its stored display name (the value its facet breakdown shows)
+     * or, for a node that has none, on its id, which is what a matrix shows for
+     * it; a datasource list on array overlap.
      */
     private static Condition columnFilterCondition(MaterialisedBuild build, String col, List<String> values) {
         String type = build.columnType(col);
@@ -1620,9 +1623,15 @@ public class GrebiPostgresClient {
             // operator, so the array is cast (as the node filters above do).
             return DSL.condition("{0} && {1}::text[]", DSL.field(DSL.name(requireIdent(col))), DSL.array(vals));
         }
-        Field<String> f = ("float".equals(type) || "int".equals(type))
-                ? DSL.field(DSL.name(requireIdent(col))).cast(String.class)
-                : DSL.field(DSL.name(physicalColumn(build, col)), String.class);
+        Field<String> f;
+        if ("float".equals(type) || "int".equals(type)) {
+            f = DSL.field(DSL.name(requireIdent(col))).cast(String.class);
+        } else if ("GraphNodeId".equals(type) && build.usesNodeIdClosure()) {
+            f = DSL.coalesce(DSL.field(DSL.name(requireIdent(col) + "_name"), String.class),
+                    DSL.field(DSL.name(col + "_nid"), String.class));
+        } else {
+            f = DSL.field(DSL.name(physicalColumn(build, col)), String.class);
+        }
         return values.size() == 1 ? f.eq(values.get(0)) : f.in(values);
     }
 
@@ -2049,6 +2058,143 @@ public class GrebiPostgresClient {
             return new MatQueryResult(results, totalCount, facets);
         } catch (SQLException e) {
             logger.error("Materialised parameterised search failed", e);
+            throw new RuntimeException(e);
+        }
+    }
+
+    /** A column of a matrix axis in SQL: where its values come from, and what identifies and names one. */
+    private record MatrixAxis(String lateral, String key, String name) {}
+
+    /**
+     * An axis column of a typed table. A node is identified by its node id and
+     * named by its name; a list column gives a row to each of its members, so
+     * the row counts under every one of them.
+     */
+    private static MatrixAxis matrixAxis(MaterialisedBuild build, String column, String alias) {
+        String col = requireIdent(column);
+        String type = build.columnType(column);
+        if (MatrixRequest.isNode(type)) {
+            return new MatrixAxis("", "\"" + col + "_nid\"", "COALESCE(\"" + col + "_name\", \"" + col + "_nid\")");
+        }
+        if (MatrixRequest.isList(type)) {
+            // always written with its alias, so it is never mistaken for a column of the table
+            String member = "__" + alias + ".__member";
+            return new MatrixAxis(", LATERAL unnest(\"" + col + "\") AS __" + alias + "(__member)", member, member);
+        }
+        return new MatrixAxis("", "\"" + col + "\"", "\"" + col + "\"");
+    }
+
+    /**
+     * The matrix of a materialised parameterised template: its stored rows,
+     * filtered as a query would filter them (the closure of each parameter,
+     * the free text, the facet selections), pivoted over two of its columns.
+     *
+     * One statement and one pass over the filtered rows: they are grouped by
+     * the two keys once, and the totals of each axis, the headers kept and
+     * their cells are all read from that. The headers are ordered by total,
+     * then by name and key in byte order, which is the same on every database.
+     * Needs the node id layout (closure_key nid), which every node column of
+     * such a build has.
+     */
+    public Matrix pivotMaterialisedParameterised(
+            String graph, MaterialisedBuild build, List<ClosureParam> params,
+            String searchText, Map<String, List<String>> filters, List<FacetField> facetFields,
+            MatrixRequest request) {
+        if (!graph.matches("[a-zA-Z0-9_]+")) {
+            throw new IllegalArgumentException("Invalid graph name");
+        }
+        String tbl = "\"" + requireIdent(build.table) + "\"";
+        Matrix matrix = new Matrix(request.cellsKind());
+        try (Connection conn = getConnection()) {
+            MatqWhere w = buildClosureWhere(conn, graph, build, params, searchText, filters);
+            if (w.impossible) {
+                return matrix;
+            }
+
+            MatrixAxis rows = matrixAxis(build, request.rows, "r");
+            MatrixAxis columns = matrixAxis(build, request.columns, "c");
+            String cellType = request.cellColumn == null ? "" : build.columnType(request.cellColumn);
+            // What a cell aggregates, and which groups have a value at all:
+            // distinct counts the node id of a node column, since two rows of
+            // one node may differ in everything else; a sum of floats leaves
+            // out NaN and the infinities, which a float column can hold and
+            // JSON cannot.
+            String counted = request.cellColumn == null ? null
+                    : "\"" + requireIdent(request.cellColumn) + (MatrixRequest.isNode(cellType) ? "_nid" : "") + "\"";
+            if (request.cellKind == MatrixRequest.CellKind.SUM && !MatrixRequest.isInteger(cellType)) {
+                counted = "CASE WHEN " + counted + " IN ('NaN', 'Infinity', '-Infinity') THEN NULL ELSE " + counted + " END";
+            }
+            String aggregate = switch (request.cellKind) {
+                case COUNT -> "count(*)";
+                case DISTINCT -> "count(DISTINCT x)";
+                case SUM -> "sum(x)";
+            };
+            String hasValue = request.cellKind == MatrixRequest.CellKind.SUM
+                    ? aggregate + " IS NOT NULL" : aggregate + " > 0";
+            boolean integral = request.cellKind != MatrixRequest.CellKind.SUM || MatrixRequest.isInteger(cellType);
+
+            String sql = "WITH r AS MATERIALIZED ("
+                    + "SELECT rk, ck, min(rn) AS rn, min(cn) AS cn, " + aggregate + " AS v FROM ("
+                    + "SELECT " + rows.key() + " AS rk, " + rows.name() + " AS rn, "
+                    + columns.key() + " AS ck, " + columns.name() + " AS cn"
+                    + (counted == null ? "" : ", " + counted + " AS x")
+                    + " FROM " + tbl + rows.lateral() + columns.lateral()
+                    + " WHERE " + w.sql() + ") s"
+                    + " WHERE rk IS NOT NULL AND ck IS NOT NULL GROUP BY rk, ck HAVING " + hasValue + "),"
+                    + " row_totals AS (SELECT rk, min(rn) AS rn, sum(v) AS total FROM r GROUP BY rk),"
+                    + " column_totals AS (SELECT ck, min(cn) AS cn, sum(v) AS total FROM r GROUP BY ck),"
+                    + " kept_rows AS (SELECT * FROM (SELECT rk, rn, total, row_number() OVER ("
+                    + "ORDER BY total DESC, rn COLLATE \"C\", rk COLLATE \"C\") AS i FROM row_totals) q WHERE i <= ?),"
+                    + " kept_columns AS (SELECT * FROM (SELECT ck, cn, total, row_number() OVER ("
+                    + "ORDER BY total DESC, cn COLLATE \"C\", ck COLLATE \"C\") AS i FROM column_totals) q WHERE i <= ?)"
+                    // one result, in parts: 0 the rows, 1 the columns, 2 the cells, 3 how many of each there are in all
+                    + " SELECT 0 AS part, i AS a, 0::bigint AS b, rk AS key, rn AS name, total::double precision AS v FROM kept_rows"
+                    + " UNION ALL SELECT 1, i, 0, ck, cn, total::double precision FROM kept_columns"
+                    + " UNION ALL SELECT 2, kr.i, kc.i, NULL, NULL, r.v::double precision"
+                    + " FROM r JOIN kept_rows kr USING (rk) JOIN kept_columns kc USING (ck)"
+                    + " UNION ALL SELECT 3, (SELECT count(*) FROM row_totals), (SELECT count(*) FROM column_totals), NULL, NULL, NULL"
+                    + " ORDER BY part, a, b";
+            List<Object> binds = new ArrayList<>(w.binds());
+            binds.add(request.maxRows);
+            binds.add(request.maxColumns);
+
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                bind(ps, binds);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        switch (rs.getInt("part")) {
+                            case 0 -> matrix.rows.add(new Matrix.Header(rs.getString("key"), rs.getString("name"),
+                                    Matrix.number(rs.getDouble("v"), integral)));
+                            case 1 -> matrix.columns.add(new Matrix.Header(rs.getString("key"), rs.getString("name"),
+                                    Matrix.number(rs.getDouble("v"), integral)));
+                            case 2 -> matrix.cells.add(new Matrix.Cell(rs.getInt("a") - 1, rs.getInt("b") - 1,
+                                    Matrix.number(rs.getDouble("v"), integral)));
+                            default -> {
+                                matrix.omitted.put("rows", rs.getLong("a") - matrix.rows.size());
+                                matrix.omitted.put("columns", rs.getLong("b") - matrix.columns.size());
+                            }
+                        }
+                    }
+                }
+            }
+
+            // The breakdowns of the facet columns over the same filtered rows,
+            // as a query returns them (and skipped, as there, when too many match).
+            if (facetFields != null && !facetFields.isEmpty()) {
+                long totalCount;
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "SELECT count(*) FROM " + tbl + " WHERE " + w.sql())) {
+                    bind(ps, w.binds());
+                    try (ResultSet rs = ps.executeQuery()) {
+                        rs.next();
+                        totalCount = rs.getLong(1);
+                    }
+                }
+                matrix.facetFieldToCounts = computeFacets(conn, build, w, facetFields, totalCount);
+            }
+            return matrix;
+        } catch (SQLException e) {
+            logger.error("Materialised parameterised pivot failed", e);
             throw new RuntimeException(e);
         }
     }

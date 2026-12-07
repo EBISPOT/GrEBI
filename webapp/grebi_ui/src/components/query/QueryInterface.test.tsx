@@ -88,7 +88,8 @@ describe('QueryInterface', () => {
     expect(nodeCalls()[0]).toEqual(['api/v1/graphs/g/nodes', { 'grebi:sourceIds': 'mondo:0005083', resolve: 'false' }])
 
     expect(await screen.findByDisplayValue('psoriasis')).toBeInTheDocument()
-    expect(screen.getByText('Results')).toBeInTheDocument()
+    // the node shows a render before the query is submitted, so the heading is waited for
+    expect(await screen.findByText('Results')).toBeInTheDocument()
     await waitFor(() => expect(queryCalls()).toHaveLength(1))
     const [path, params] = queryCalls()[0]
     expect(path).toBe('api/v1/graphs/g/query/gwas_studies_by_disease')
@@ -153,6 +154,20 @@ describe('QueryInterface', () => {
     expect(screen.getByText('Side content').parentElement).toHaveClass('w-full')
     expect(await screen.findByRole('link', { name: 'Study one' })).toBeInTheDocument()
     expect(queryCalls()[0][1].get('chrom')).toBe('7')
+  })
+
+  it('links to the matrix of the results, with the parameters, when the template has two columns to pivot over', async () => {
+    const twoColumns = { ...textTemplate, result_columns: [...base.result_columns, { column_id: 'from_datasources', column_type: 'DatasourceList' }, { column_id: 'score', column_type: 'float' }] }
+    const { unmount } = renderInterface(twoColumns, '?chrom=7')
+    await waitFor(() => expect(queryCalls()).toHaveLength(1))
+    expect(screen.getByRole('link', { name: 'Matrix' })).toHaveAttribute('href', '/graphs/g/queries/genes_on_chromosome/matrix?chrom=7&min_score=0.5')
+    unmount()
+
+    // one column that can be an axis is not a matrix
+    renderInterface(textTemplate, '?chrom=7')
+    await waitFor(() => expect(queryCalls()).toHaveLength(2))
+    expect(screen.getByText('Results')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Matrix' })).toBeNull()
   })
 
   it('renders the sidebar and gives only materialised templates the free-text filter', async () => {

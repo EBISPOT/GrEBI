@@ -326,16 +326,7 @@ public class GrebiPostgresRepo {
             String searchText, Map<String, List<String>> filters,
             boolean resolve, Pageable pageable) {
 
-        if (template.graphs != null && !template.graphs.contains(graph)) {
-            throw new IllegalArgumentException(
-                    "Query template " + template.id + " is not available for graph " + graph);
-        }
-        for (var key : params.keySet()) {
-            if (template.params.stream().noneMatch(p -> p.param_id.equals(key))) {
-                throw new IllegalArgumentException(
-                        "Unknown parameter " + key + " provided for query template " + template.id);
-            }
-        }
+        checkParams(graph, template, params);
 
         var closureParams = buildClosureParams(template, build, params);
 
@@ -399,6 +390,37 @@ public class GrebiPostgresRepo {
         }
 
         return new GrebiFacetedResultsPage<>(content, result.facets, pageable, result.totalCount);
+    }
+
+    /**
+     * The matrix of a full-materialise parameterised template, from Postgres:
+     * its rows, filtered by the parameters and the narrowing as a query filters
+     * them, pivoted over two result columns, with the same facet breakdowns.
+     */
+    public uk.ac.ebi.grebi.Matrix pivotMaterialisedParameterised(
+            String graph, QueryTemplate template, uk.ac.ebi.grebi.db.MaterialisedBuild build,
+            Map<String, List<String>> params,
+            String searchText, Map<String, List<String>> filters,
+            uk.ac.ebi.grebi.MatrixRequest request) {
+
+        checkParams(graph, template, params);
+        return pgClient.pivotMaterialisedParameterised(
+                graph, build, buildClosureParams(template, build, params),
+                searchText, filters, buildFacetFields(build), request);
+    }
+
+    /** The template is for this graph and every parameter given is one of its own. */
+    private static void checkParams(String graph, QueryTemplate template, Map<String, List<String>> params) {
+        if (template.graphs != null && !template.graphs.contains(graph)) {
+            throw new IllegalArgumentException(
+                    "Query template " + template.id + " is not available for graph " + graph);
+        }
+        for (var key : params.keySet()) {
+            if (template.params.stream().noneMatch(p -> p.param_id.equals(key))) {
+                throw new IllegalArgumentException(
+                        "Unknown parameter " + key + " provided for query template " + template.id);
+            }
+        }
     }
 
     /**

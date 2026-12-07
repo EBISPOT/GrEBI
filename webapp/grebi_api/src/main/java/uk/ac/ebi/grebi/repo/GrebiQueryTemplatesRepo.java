@@ -199,6 +199,7 @@ public class GrebiQueryTemplatesRepo {
                 qt.id = templateId;
                 qt.materialised = qt.isMaterialised();
                 normaliseOntologyDatasourceNames(qt);
+                checkMatrixHint(qt, relative);
                 templates.add(qt);
                 logger.debug("Loaded query template {}", relative);
             } catch (Exception e) {
@@ -207,6 +208,27 @@ public class GrebiQueryTemplatesRepo {
             }
         }
         return Collections.unmodifiableList(templates);
+    }
+
+    // A matrix hint that the matrix endpoint would refuse (a column the template
+    // does not return, or one of the wrong type) is dropped with an error; the
+    // template itself is sound and stays.
+    private static void checkMatrixHint(QueryTemplate qt, Path relative) {
+        if (qt.matrix == null) {
+            return;
+        }
+        var asked = new java.util.LinkedHashMap<String, List<String>>();
+        if (qt.matrix.rows != null) asked.put("rows", List.of(qt.matrix.rows));
+        if (qt.matrix.columns != null) asked.put("columns", List.of(qt.matrix.columns));
+        if (qt.matrix.cells != null) asked.put("cells", List.of(qt.matrix.cells));
+        try {
+            uk.ac.ebi.grebi.MatrixRequest.parse(asked, column -> qt.result_columns == null ? null
+                    : qt.result_columns.stream().filter(c -> column.equals(c.column_id)).findFirst()
+                            .map(c -> c.column_type == null ? "" : c.column_type).orElse(null));
+        } catch (IllegalArgumentException e) {
+            logger.error("Ignoring the matrix hint of query template {}: {}", relative, e.getMessage());
+            qt.matrix = null;
+        }
     }
 
     // ---------------------------------------------------------------------

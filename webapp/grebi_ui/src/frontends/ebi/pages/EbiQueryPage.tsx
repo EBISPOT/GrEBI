@@ -9,8 +9,7 @@ import {get} from "../../../app/api";
 import addLinksToText from "../../../addLinksToText";
 import QueryInterface from "../../../components/query/QueryInterface";
 import QueryQuestion from "../../../components/query/QueryQuestion";
-import InputBadge from "../../../components/query/InputBadge";
-import OutputBadge from "../../../components/query/OutputBadge";
+import QuestionText from "../../../components/query/QuestionText";
 import ErrorMessage from "../../../components/ErrorMessage";
 import { useEmbedded } from "../../../app/embedded";
 
@@ -64,19 +63,7 @@ export default function EbiQueriesPage() {
           { queryTemplate &&
             <div>
               <Typography variant={embedded ? "h5" : "h4"} sx={{ mt: 3 }}>{addLinksToText(queryTemplate.title, graph)}</Typography>
-              <p className="text-lg text-neutral-dark mt-6 mb-6">
-                  {(queryTemplate.question || "").split(/(\[[^\]]+\]\{[^}]+\}|\{[^}]+\})/).map((part, i) => {
-                    let mRef = part.match(/^\[([^\]]+)\]\{(.+)\}$/);
-                    if (mRef) {
-                      return <span key={i}><strong>{mRef[1]}</strong> (<OutputBadge>{mRef[2]}</OutputBadge>)</span>;
-                    }
-                    let mParam = part.match(/^\{(.+)\}$/);
-                    if (mParam) {
-                      return <InputBadge key={i}>{mParam[1]}</InputBadge>;
-                    }
-                    return part;
-                  })}
-              </p>
+              <QuestionText question={queryTemplate.question} />
               <QueryInterface graph={graph} queryTemplate={queryTemplate} showSource={!embedded} showInputs={showInputs} sidebar={
                 showInputs && queryTemplate.examples && queryTemplate.examples.length > 0 ? (
                   <div>

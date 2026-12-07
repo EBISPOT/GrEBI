@@ -494,6 +494,23 @@ public class GrebiApi {
                     // following the documented shape saw no total at all).
                     ctx.json(res);
                 })
+                .get("/api/v1/graphs/{graph}/query/{templateId}/matrix.csv", ctx -> {
+                    var graph = ctx.pathParam("graph");
+                    var template = getQueryTemplateOrThrow(queryTemplates, cypher, metadata, graph, ctx.pathParam("templateId"));
+                    var matrix = serveQueryMatrix(cypher, postgres, metadata, limits, graph, template, ctx.queryParamMap());
+                    var csv = new java.io.StringWriter();
+                    // `rows` has been checked by now: it names the column the lines of the table are for
+                    CsvExport.writeMatrix(csv, matrix, ctx.queryParam("rows").trim());
+                    ctx.contentType("text/csv; charset=utf-8");
+                    ctx.header("Content-Disposition", "attachment; filename=\"" + CsvExport.fileName(template.id, "_matrix.csv") + "\"");
+                    ctx.result(csv.toString());
+                })
+                .get("/api/v1/graphs/{graph}/query/{templateId}/matrix", ctx -> {
+                    var graph = ctx.pathParam("graph");
+                    var template = getQueryTemplateOrThrow(queryTemplates, cypher, metadata, graph, ctx.pathParam("templateId"));
+                    ctx.contentType("application/json");
+                    ctx.result(gson.toJson(serveQueryMatrix(cypher, postgres, metadata, limits, graph, template, ctx.queryParamMap())));
+                })
                 .get("/api/v1/graphs/{graph}/nodes", ctx -> {
                     ctx.contentType("application/json");
 
@@ -1108,10 +1125,16 @@ public class GrebiApi {
      */
     static QueryArgs splitQueryArgs(QueryTemplate template, uk.ac.ebi.grebi.db.MaterialisedBuild build,
             Map<String, List<String>> queryParams) {
+        return splitQueryArgs(template, build, queryParams, Set.of());
+    }
+
+    /** As above, for a request with control keys of its own (a matrix's `rows`, `columns` and so on). */
+    static QueryArgs splitQueryArgs(QueryTemplate template, uk.ac.ebi.grebi.db.MaterialisedBuild build,
+            Map<String, List<String>> queryParams, Set<String> moreControlKeys) {
         var out = new QueryArgs();
         for (var e : queryParams.entrySet()) {
             String key = e.getKey();
-            if (QUERY_CONTROL_KEYS.contains(key)) {
+            if (QUERY_CONTROL_KEYS.contains(key) || moreControlKeys.contains(key)) {
                 continue;
             }
             boolean templateParam = template.params != null
@@ -1188,6 +1211,92 @@ public class GrebiApi {
         }
         // Live path: free-text narrow (searchText) is not supported and is ignored.
         return cypher.runQueryFromTemplatePaginated(graph, template, params, resolve, page);
+    }
+
+    /**
+     * The matrix of a query template: a pivot of its rows over two result
+     * columns (see MatrixRequest for what the query string asks for). From the
+     * template's materialised table when the graph has one, filtered as a query
+     * is, by the template's parameters, the free text and the facet selections;
+     * otherwise from the rows of a live run, as far as paging reaches into
+     * them, with `truncated` saying whether there were more.
+     *
+     * @throws io.javalin.http.BadRequestResponse for a request that asks for something the template cannot give
+     */
+    static Matrix serveQueryMatrix(
+            GrebiCypherRepo cypher, GrebiPostgresRepo postgres, GrebiMetadataRepo metadata, ResourceLimits limits,
+            String graph, QueryTemplate template, Map<String, List<String>> queryParams) {
+
+        var found = template.isParameterisedMaterialised()
+                ? findMaterialisedBuild(metadata, graph, "materialised_templates", template.id)
+                : null;
+        // A table from before node ids were stored has nothing to key a node
+        // axis by; the matrix of such a template is made from a live run.
+        var build = found != null && found.usesNodeIdClosure() ? found : null;
+        Function<String, String> columnType = build != null
+                ? column -> build.column(column) == null ? null : build.columnType(column)
+                : column -> template.result_columns.stream()
+                        .filter(c -> column.equals(c.column_id)).findFirst()
+                        .map(c -> Objects.requireNonNullElse(c.column_type, "")).orElse(null);
+
+        List<QueryTemplate.Parameter> templateParams = template.params == null ? List.of() : template.params;
+        MatrixRequest request;
+        QueryArgs args;
+        var q = queryParams.get("q");
+        var filter = queryParams.get("filter");
+        var searchText = firstNonNull(q == null || q.isEmpty() ? null : q.get(0), filter == null || filter.isEmpty() ? null : filter.get(0));
+        try {
+            request = MatrixRequest.parse(queryParams, columnType);
+            args = splitQueryArgs(template, build, queryParams, MatrixRequest.KEYS);
+            for (var key : args.params.keySet()) {
+                if (templateParams.stream().noneMatch(p -> p.param_id.equals(key))) {
+                    throw new IllegalArgumentException(columnType.apply(key) != null
+                            ? key + " is a result column, and narrowing by one needs a materialised table of "
+                                    + template.id + " to pivot, which graph " + graph + " does not have"
+                            : "Unknown parameter " + key + " for query template " + template.id + (templateParams.isEmpty()
+                                    ? ", which has none"
+                                    : "; its parameters are: " + templateParams.stream().map(p -> p.param_id).collect(Collectors.joining(", "))));
+                }
+            }
+            for (var p : templateParams) {
+                var values = args.params.get(p.param_id);
+                if (values == null || values.isEmpty()) {
+                    if (p.param_default == null) {
+                        throw new IllegalArgumentException("Parameter " + p.param_id + " is required but not provided");
+                    }
+                    continue;
+                }
+                if (values.size() > 1) {
+                    throw new IllegalArgumentException("Parameter " + p.param_id + " may be given only once");
+                }
+                if ("float".equals(p.param_type)) {
+                    try {
+                        Double.parseDouble(values.get(0));
+                    } catch (NumberFormatException e) {
+                        throw new IllegalArgumentException("Parameter " + p.param_id + " must be a number: " + values.get(0));
+                    }
+                }
+            }
+        } catch (IllegalArgumentException e) {
+            throw new io.javalin.http.BadRequestResponse(e.getMessage());
+        }
+        limits.validateText(searchText, "q");
+
+        if (build != null) {
+            return postgres.pivotMaterialisedParameterised(graph, template, build, args.params, searchText, args.filters, request);
+        }
+        if (cypher == null) {
+            throw new NotFoundResponse("The matrix of query template " + template.id + " in graph " + graph
+                + " needs a materialised table that stores node ids, which a newer dataload builds, or a cypher service to run it live");
+        }
+        // Live: the rows a client could page through, in the default order of the query.
+        long limit = limits.maxPageOffset();
+        var rows = cypher.runQueryFromTemplateLimited(graph, template, args.params,
+                Sort.by(Sort.Direction.ASC, template.result_columns.get(0).column_id), limit + 1);
+        boolean truncated = rows.size() > limit;
+        var matrix = MatrixPivot.pivot(request, columnType, graph, truncated ? rows.subList(0, (int) limit) : rows);
+        matrix.truncated = truncated;
+        return matrix;
     }
 
     /** The node search's filters: every query parameter that is not a control. */

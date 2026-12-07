@@ -375,6 +375,10 @@ cypher_count_fragment: |- ...
 params: [...]
 result_columns: [...]
 examples: [...]
+matrix:                             # optional: the axes its matrix view opens with
+  rows: exposure                    #   two result columns: GraphNodeId, string or DatasourceList
+  columns: trait
+  cells: distinct:study             #   count (the default), distinct:<column> or sum:<column>
 
 # --- standalone materialised (kind 2): a body with no params ---
 result_columns: [...]               # required: they define its typed storage table
@@ -403,6 +407,19 @@ Every template is materialised unless it says `materialise: false`; there is no
 other mode (the old `mode:` key, including `counts_only`, is rejected). A
 template with no params and no `materialise.cypher` has nothing to materialise
 and must say `materialise: false`.
+
+`matrix:` is a hint for the matrix view of the template (the pivot of its rows
+over two result columns that `/query/{id}/matrix` serves, the **Matrix** link of
+its query page and `<grebi-matrix>`): the two columns and the cell the view
+opens with when its address or the element names none. They are the `rows`,
+`columns` and `cells` of the endpoint and are held to its rules; a hint that
+breaks them is dropped when the template is loaded, with an error in the log,
+and the view falls back to the template's first two node or string columns,
+counting rows. Nothing is built for it: the matrix is computed from the
+template's table when it is asked for. An API from before the matrix view does
+not know the key and, as with any key it does not know, skips the whole
+template: give a template a hint only once every instance that reads the
+templates has been updated.
 
 Each SourceId parameter declares **only its value space** (`values_under` /
 `values_with_type` / neither). Everything else is derived

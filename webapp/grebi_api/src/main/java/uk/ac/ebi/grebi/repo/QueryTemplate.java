@@ -18,6 +18,11 @@ public class QueryTemplate {
     public List<ResultColumn> result_columns;
     public List<Example> examples;
 
+    // Optional: the axes the template's matrix view opens with (the pivot of
+    // its rows that /query/{id}/matrix serves). Without it the view takes the
+    // first two columns that can span an axis.
+    public MatrixHint matrix;
+
     // Materialisation settings. Every template is precomputed into Postgres at
     // dataload (and, if parameterised, served from Postgres with the closure
     // applied at query time) unless its YAML says `materialise: false`. The
@@ -88,6 +93,14 @@ public class QueryTemplate {
     public static class Example {
         public String title;
         public Map<String, String> params;
+    }
+
+    public static class MatrixHint {
+        // two result columns: GraphNodeId, string or DatasourceList
+        public String rows;
+        public String columns;
+        // what a cell holds: count (the default), distinct:<column> or sum:<column>
+        public String cells;
     }
 
     public static class Materialise {

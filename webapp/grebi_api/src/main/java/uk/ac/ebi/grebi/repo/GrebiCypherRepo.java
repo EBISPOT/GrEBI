@@ -474,25 +474,50 @@ public class GrebiCypherRepo {
         } else {
             return new PageImpl<Map<String, Object>>(
                 records.stream()
-                    .map(record -> {
-                        Map<String, Object> row = new LinkedHashMap<>();
-
-                        for (QueryTemplate.ResultColumn column : columns) {
-                            String columnId = column.column_id;
-                            if (column.column_type.equals("GraphNodeId")) {
-                                row.put(columnId, normalizeGraphNodeValue(graph, record.get(columnId)));
-                            } else {
-                                row.put(columnId, normalizeResultValue(column, record.get(columnId)));
-                            }
-                        }
-
-                        return row;
-                    })
+                    .map(record -> unresolvedRow(graph, columns, record))
                     .collect(Collectors.toList()),
                 pageable,
                 count
             );
         }
+    }
+
+    /** A record as a result row with its nodes left as references: the declared columns, typed. */
+    private Map<String, Object> unresolvedRow(String graph, List<QueryTemplate.ResultColumn> columns, Map<String, Object> record) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        for (QueryTemplate.ResultColumn column : columns) {
+            String columnId = column.column_id;
+            if (column.column_type.equals("GraphNodeId")) {
+                row.put(columnId, normalizeGraphNodeValue(graph, record.get(columnId)));
+            } else {
+                row.put(columnId, normalizeResultValue(column, record.get(columnId)));
+            }
+        }
+        return row;
+    }
+
+    /**
+     * The first `limit` rows of a template run live, in the given order and
+     * unresolved, without the count a page needs: for what works over the rows
+     * of a query as a whole (its matrix) rather than a page at a time.
+     */
+    public List<Map<String, Object>> runQueryFromTemplateLimited(
+        String graph,
+        QueryTemplate template,
+        Map<String, List<String>> params,
+        Sort sort,
+        long limit
+    ) {
+        var preparedQuery = prepareQuery(graph, template, params, sort);
+        List<Map<String, Object>> records;
+        try {
+            records = cypherClient.query(graph, preparedQuery.query + "\nLIMIT " + limit, preparedQuery.params);
+        } catch (IOException e) {
+            throw new RuntimeException("Failed to run query template", e);
+        }
+        return records.stream()
+            .map(record -> unresolvedRow(graph, template.result_columns, record))
+            .collect(Collectors.toList());
     }
 
 

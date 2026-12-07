@@ -104,6 +104,19 @@ describe('EbiQueryPage', () => {
     expect(screen.getByDisplayValue('BRCA1')).toBeInTheDocument()
   })
 
+  it('links from the results to their matrix when the template has two columns to pivot over', async () => {
+    served = { ...template, result_columns: [...template.result_columns, { column_id: 'from_datasources', column_type: 'DatasourceList' }] }
+    renderPage('?gene_symbol=BRCA1')
+    expect(await screen.findByRole('heading', { name: 'Results' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Matrix' })).toHaveAttribute('href', '/graphs/g1/queries/q1/matrix?gene_symbol=BRCA1')
+  })
+
+  it('has no link to a matrix for a template with a single such column', async () => {
+    renderPage('?gene_symbol=BRCA1')
+    expect(await screen.findByRole('heading', { name: 'Results' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Matrix' })).toBeNull()
+  })
+
   it('has no examples sidebar for templates without examples', async () => {
     served = { ...template, examples: [] }
     renderPage()

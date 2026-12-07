@@ -19,6 +19,16 @@ export interface QueryTemplate {
   // parameterised templates are served transparently from the same
   // /query/{id} endpoint (Postgres-backed instead of live Cypher).
   materialised?: boolean;
+  // The axes the template's matrix view opens with, when the YAML names them
+  // (`matrix:`): two result columns, and what a cell holds.
+  matrix?: MatrixHint;
+}
+
+// As the `rows`, `columns` and `cells` of the API's /query/{id}/matrix.
+export interface MatrixHint {
+  rows?: string;
+  columns?: string;
+  cells?: string;
 }
 
 export interface Parameter {

@@ -24,6 +24,18 @@ describe('widgetPath', () => {
     ['grebi-edge', { graph: 'dismech', edge: 'e1' }, '/graphs/dismech/edges/ZTE'],
     ['grebi-query', { graph: 'dismech', query: 'disease_to_treatments', disease_id: 'mondo:0005002' }, '/graphs/dismech/queries/disease_to_treatments?disease_id=mondo%3A0005002'],
     ['grebi-query', { graph: 'dismech', query: 'disease_to_treatments', disease_id: 'mondo:0005002', inputs: 'true' }, '/graphs/dismech/queries/disease_to_treatments?disease_id=mondo%3A0005002&inputs=true'],
+    ['grebi-matrix', { graph: 'g', query: 'studies_by_exposure' }, '/graphs/g/queries/studies_by_exposure/matrix'],
+    // the two matrices of the Exposures Portal: exposures by disease, and by the resource of the studies
+    [
+      'grebi-matrix',
+      { graph: 'ebi_monarch_xspecies', query: 'gwas_studies_by_trait_and_exposure', rows: 'exposure', columns: 'trait', cells: 'distinct:study', trait_id: 'mondo:0000001', exposure_id: 'exo:0000002' },
+      '/graphs/ebi_monarch_xspecies/queries/gwas_studies_by_trait_and_exposure/matrix?rows=exposure&columns=trait&cells=distinct%3Astudy&trait_id=mondo%3A0000001&exposure_id=exo%3A0000002',
+    ],
+    [
+      'grebi-matrix',
+      { graph: 'ebi_monarch_xspecies', query: 'studies_by_exposure', rows: 'exposure', columns: 'resource', cells: 'distinct:study', exposure_id: 'exo:0000002', resource: 'PRIDE,GWAS Catalog' },
+      '/graphs/ebi_monarch_xspecies/queries/studies_by_exposure/matrix?rows=exposure&columns=resource&cells=distinct%3Astudy&exposure_id=exo%3A0000002&resource=PRIDE%2CGWAS+Catalog',
+    ],
     ['grebi-queries', { graph: 'dismech' }, '/graphs/dismech/queries'],
     ['grebi-queries', { graph: 'dismech', topic: 'gwas' }, '/graphs/dismech/queries/gwas'],
     ['grebi-search', { graph: 'dismech', q: 'BRCA1' }, '/graphs/dismech/search?q=BRCA1'],
@@ -38,6 +50,7 @@ describe('widgetPath', () => {
     expect(widgetPath(element('grebi-node-details', { graph: 'dismech' }))).toBeNull()
     expect(widgetPath(element('grebi-node-details', { node: 'hgnc:1100' }))).toBeNull()
     expect(widgetPath(element('grebi-query', { graph: 'dismech' }))).toBeNull()
+    expect(widgetPath(element('grebi-matrix', { graph: 'dismech', rows: 'a', columns: 'b' }))).toBeNull()
     expect(widgetPath(element('grebi-search', {}))).toBeNull()
     expect(widgetPath(element('grebi-page', { path: 'graphs/dismech' }))).toBeNull()
     expect(widgetPath(element('div', { graph: 'dismech', node: 'x' }))).toBeNull()

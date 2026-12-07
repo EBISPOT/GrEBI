@@ -14,7 +14,7 @@ import java.util.function.IntFunction;
 /**
  * Node and edge lists as CSV, streamed page by page from a paginated search
  * until a short page or the row cap. Lists are joined with "; "; anything
- * structured is written as JSON.
+ * structured is written as JSON. And the matrix of a query, as a wide table.
  */
 public final class CsvExport {
 
@@ -69,6 +69,36 @@ public final class CsvExport {
                     cell(edge.get("grebi:datasources")),
                     properties.isEmpty() ? "" : GSON.toJson(properties));
         }, out);
+    }
+
+    /**
+     * A matrix as a wide table: a line per row of the matrix, with the row's
+     * key and name and then a cell under each column of the matrix, empty where
+     * the matrix has no value. The columns are headed by their names; two that
+     * share a name (two nodes called the same) are told apart by their keys.
+     */
+    public static void writeMatrix(Writer out, Matrix matrix, String rowsColumn) throws IOException {
+        var nameCounts = new LinkedHashMap<String, Integer>();
+        for (var column : matrix.columns) {
+            nameCounts.merge(column.name, 1, Integer::sum);
+        }
+        var header = new ArrayList<String>(List.of(rowsColumn, rowsColumn + "_name"));
+        for (var column : matrix.columns) {
+            header.add(nameCounts.get(column.name) > 1 ? column.name + " (" + column.key + ")" : column.name);
+        }
+        out.write(row(header));
+
+        var cells = new String[matrix.rows.size()][matrix.columns.size()];
+        for (var cell : matrix.cells) {
+            cells[cell.row][cell.column] = cell(cell.value.doubleValue());
+        }
+        for (int r = 0; r < matrix.rows.size(); r++) {
+            var line = new ArrayList<String>(List.of(matrix.rows.get(r).key, matrix.rows.get(r).name));
+            for (var value : cells[r]) {
+                line.add(value == null ? "" : value);
+            }
+            out.write(row(line));
+        }
     }
 
     private static void stream(Pages pages, java.util.function.Function<Map<String, Object>, List<String>> toCells, Writer out) throws IOException {

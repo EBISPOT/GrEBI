@@ -17,6 +17,7 @@ vi.mock('./pages/EbiTablesHomePage', () => ({ default: () => <div data-testid="p
 vi.mock('./pages/EbiTablesPage', () => ({ default: () => <div data-testid="page">TablesPage</div> }))
 vi.mock('./pages/EbiQueriesHomePage', () => ({ default: () => <div data-testid="page">QueriesHomePage</div> }))
 vi.mock('./pages/EbiQueryOrTopicPage', () => ({ default: () => <div data-testid="page">QueryOrTopicPage</div> }))
+vi.mock('./pages/EbiQueryMatrixPage', () => ({ default: () => <div data-testid="page">QueryMatrixPage</div> }))
 vi.mock('./pages/EbiDownloadsPage', () => ({ default: () => <div data-testid="page">DownloadsPage</div> }))
 vi.mock('./pages/DocsPage', () => ({ default: () => <div data-testid="page">DocsPage</div> }))
 vi.mock('./pages/EbiErrorPage', () => ({ default: () => <div data-testid="page">ErrorPage</div> }))
@@ -54,6 +55,7 @@ describe('EbiApp routes', () => {
     ['/graphs/g1/tables/mq1', 'TablesPage'],
     ['/graphs/g1/queries', 'QueriesHomePage'],
     ['/graphs/g1/queries/gwas', 'QueryOrTopicPage'],
+    ['/graphs/g1/queries/q1/matrix', 'QueryMatrixPage'],
     ['/graphs/g1/downloads', 'DownloadsPage'],
     ['/docs', 'DocsPage'],
     ['/docs/queries/nested', 'DocsPage'],

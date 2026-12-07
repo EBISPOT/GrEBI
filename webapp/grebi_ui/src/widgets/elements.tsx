@@ -28,6 +28,8 @@ export const KINDS: Record<string, Kind> = {
   "grebi-graph": { attrs: ["graph", "node"], path: (a) => (a.graph && a.node ? `/graphs/${enc(a.graph)}/nodes/${encodeNodeId(a.node)}?tab=graph` : null) },
   "grebi-edge": { attrs: ["graph", "edge"], path: (a) => (a.graph && a.edge ? `/graphs/${enc(a.graph)}/edges/${encodeNodeId(a.edge)}` : null) },
   "grebi-query": { attrs: ["graph", "query"], path: (a) => (a.graph && a.query ? `/graphs/${enc(a.graph)}/queries/${enc(a.query)}` : null) },
+  // a query's rows pivoted over two of its columns; `rows`, `columns` and `cells` are options of the page
+  "grebi-matrix": { attrs: ["graph", "query"], path: (a) => (a.graph && a.query ? `/graphs/${enc(a.graph)}/queries/${enc(a.query)}/matrix` : null) },
   "grebi-queries": { attrs: ["graph", "topic"], path: (a) => (a.graph ? `/graphs/${enc(a.graph)}/queries` + (a.topic ? `/${enc(a.topic)}` : "") : null) },
   "grebi-search": { attrs: ["graph"], path: (a) => (a.graph ? `/graphs/${enc(a.graph)}/search` : null) },
   "grebi-lookup": { attrs: ["graph"], path: (a) => (a.graph ? `/graphs/${enc(a.graph)}/lookup` : null) },
