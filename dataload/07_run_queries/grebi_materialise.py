@@ -51,10 +51,17 @@ Neo4j (see test_grebi_materialise.py).
 """
 
 import hashlib
+import json
 import re
 
 
 DEFAULT_BUDGET_ROWS = 15_000_000
+
+# What the runner makes of a query: the rows it writes for a result and the
+# metadata beside them. It is part of a query's identity (query_hash), so that
+# raising it, when the runner starts writing something different for the same
+# query, makes every query due again.
+RUNNER_VERSION = "1"
 
 # Postgres truncates identifiers to 63 bytes (NAMEDATALEN - 1).
 PG_MAX_IDENTIFIER = 63
@@ -536,3 +543,28 @@ def serving_metadata(template):
         # the older overlap predicate.
         "closure_key": "nid",
     }
+
+
+def query_hash(template, subgraph, query_id, build_id):
+    """The identity of a materialised query in a build.
+
+    It covers what decides the rows and how they are stored and served: the
+    Cypher the template derives to, the storage table and its columns, the
+    serving directives, the runner's version, and the build, since the rows
+    name nodes by that build's ids. Two queries with one hash have the same
+    table; a query whose hash a results store or a database already holds need
+    not be run again. What a template says of itself to people (its title, its
+    description, its examples) is no part of it.
+    """
+    identity = {
+        "build": build_id,
+        "subgraph": subgraph,
+        "table": table_name(subgraph, query_id),
+        "cypher": query_to_run(template),
+        "columns": storage_columns(template),
+        "serving": serving_metadata(template),
+        "runner": RUNNER_VERSION,
+    }
+    text = json.dumps(identity, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode()).hexdigest()[:32]
+

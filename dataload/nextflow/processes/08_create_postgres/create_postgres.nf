@@ -1,3 +1,7 @@
+// The base of the database: the graph tables, the graph metadata with the
+// build it is of, and the prefix map. The query tables are not its inputs,
+// so a new or changed query does not build it again; they are packed beside
+// it (package_queries) and loaded into it when the stack first starts.
 process create_postgres {
     cache "lenient"
     memory "32 GB"
@@ -11,9 +15,6 @@ process create_postgres {
     path(nodes_columns)
     path(blobs_pgbins)
     path(autocomplete_pgbins)
-    path(mat_queries_pgbins)
-    path(mat_queries_columns)
-    path(mat_queries_indexes)
     path(metadata_jsons)
 
     output:
@@ -84,10 +85,10 @@ EOF
 
     createdb -h \$PGSOCK -p \$PGPORT -U \$PGUSER grebi
 
-    # Load all data using Python script with COPY FREEZE
+    # Load the base using Python script with COPY FREEZE
     export PGHOST=\$PGSOCK
     export PGDATABASE=grebi
-    python3 ${projectDir}/processes/08_create_postgres/load_postgres.py --local
+    python3 ${projectDir}/processes/08_create_postgres/load_postgres.py base --local
 
     # Stop PostgreSQL cleanly
     pg_ctl -D \$PGDATA stop -m fast

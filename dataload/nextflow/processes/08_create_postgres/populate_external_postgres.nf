@@ -1,3 +1,5 @@
+// The base of the external database (see create_postgres); its query tables
+// are loaded by load_external_queries, which a changed query reruns alone.
 process populate_external_postgres {
     cache "lenient"
     memory "32 GB"
@@ -11,9 +13,6 @@ process populate_external_postgres {
     path(nodes_columns)
     path(blobs_pgbins)
     path(autocomplete_pgbins)
-    path(mat_queries_pgbins)
-    path(mat_queries_columns)
-    path(mat_queries_indexes)
     path(metadata_jsons)
 
     output:

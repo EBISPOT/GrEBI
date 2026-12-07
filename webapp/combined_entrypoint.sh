@@ -64,6 +64,23 @@ if [ -n "${GREBI_SERVICES:-}" ]; then
     done
 fi
 
+# The query tables of queries/ (an unpacked queries.tar.xz) are loaded into the
+# stack's own PostgreSQL when it starts, and the API waits for that (the
+# queries program, combined_load_queries.sh). Without a PostgreSQL of its own
+# the stack has nothing to load them into: an external database is loaded by
+# the dataload, or by the update of its queries.
+export GREBI_STACK_DIR="$PWD"
+mkdir -p ./logs 2>/dev/null || true
+rm -f ./logs/queries_loaded ./logs/queries_failed
+has_postgres=0
+for sel in "${SELECTED[@]}"; do
+    if [ "$sel" = "postgres" ]; then has_postgres=1; fi
+done
+if [ "$has_postgres" -eq 0 ] || [ -n "${GREBI_POSTGRES_HOST:-}" ]; then
+    sed -i "/^\[program:queries\]$/,/^\[/ s/^autostart=true/autostart=false/" "$SUPERVISORD_CONF"
+    touch ./logs/queries_loaded
+fi
+
 # Point the API at an external Postgres when one is given. The supervisord
 # block hardcodes localhost, and supervisord's environment= overrides the
 # inherited env, so it has to be rewritten rather than just exported.

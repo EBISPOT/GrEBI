@@ -5,36 +5,8 @@ import groovy.json.JsonSlurper
 import groovy.json.JsonOutput
 import groovy.yaml.YamlSlurper
 
-include { ingest } from './processes/01_ingest/ingest'
-include { build_ubergraph } from './processes/01_ingest/build_ubergraph'
-include { build_equiv_groups } from './processes/01_ingest/build_equiv_groups'
-include { assign_ids } from './processes/02_assign_ids/assign_ids'
-include { merge_ingests } from './processes/03_merge/merge_ingests'
-include { index } from './processes/04_index/index'
-include { link } from './processes/05_link/link'
-include { merge_graph_metadata_jsons } from './processes/05_link/merge_graph_metadata_jsons'
-include { create_compressed_blobs } from './processes/06_create_neo_db/create_compressed_blobs'
-include { prepare_postgres_blobs } from './processes/08_create_postgres/prepare_postgres_blobs'
-include { prepare_neo } from './processes/06_create_neo_db/neo/prepare_neo'
-include { create_neo_ids_csv } from './processes/06_create_neo_db/neo/create_neo_ids_csv'
-include { create_neo } from './processes/06_create_neo_db/neo/create_neo'
-include { package_neo } from './processes/06_create_neo_db/neo/package_neo'
-include { prepare_postgres_edges } from './processes/08_create_postgres/prepare_postgres_edges'
-include { prepare_postgres_autocomplete } from './processes/08_create_postgres/prepare_postgres_autocomplete'
-include { prepare_postgres_mat_queries } from './processes/08_create_postgres/prepare_postgres_mat_queries'
-include { prepare_postgres_nodes } from './processes/08_create_postgres/prepare_postgres_nodes'
-include { create_postgres } from './processes/08_create_postgres/create_postgres'
-include { populate_external_postgres } from './processes/08_create_postgres/populate_external_postgres'
-include { package_postgres } from './processes/08_create_postgres/package_postgres'
-include { run_materialised_queries } from './processes/07_run_queries/run_materialised_queries'
-include { make_download_tables } from './processes/07_run_queries/make_download_tables'
-include { link_results } from './processes/07_run_queries/link_results'
-include { add_query_metadatas_to_graph_metadata } from './processes/07_run_queries/add_query_metadatas_to_graph_metadata'
-include { test_query_templates } from './processes/09_integration_tests/test_query_templates'
-include { render_docs_pdf } from './processes/09_integration_tests/render_docs_pdf'
-include { construct_release } from './processes/10_package_release/construct_release'
-include { package_release } from './processes/10_package_release/package_release'
-
+// The parameters come before the includes: a module sees the parameters as
+// they are when it is included, and the processes read some of them.
 params.out = "$GREBI_OUT_DIR"
 params.subgraphs = "$GREBI_SUBGRAPHS"
 params.query_yamls_path = "$GREBI_QUERY_YAMLS_PATH"
@@ -72,10 +44,63 @@ params.make_docs = false
 // now: the tarball put the scratch over its /hps/nobackup disk quota and
 // nothing downstream consumes it yet.
 params.package_postgres = true
+// Where the results of the materialised queries are kept, one directory per
+// query and hash, outside the task directories: a query already there is not
+// run again, whatever happens to the task that ran it.
+params.query_store = "${params.out}/query_store"
+// How what an update of the queries needs later is published under out/ (the
+// files linking reads, in out/linking, and the query tables, in
+// out/query_tables): copy, or link where out/ and the work directory share a
+// filesystem and the files are large.
+params.kept_publish_mode = "copy"
+// Whether Neo4j runs on the store it is given rather than on a copy. Not in a
+// dataload, where the store is create_neo's output; the update of queries
+// between dataloads (queries.nf) runs on a store kept for that purpose.
+params.neo4j_in_place = false
+
+include { stamp_graph_metadata } from './processes/00_build/stamp_graph_metadata'
+include { ingest } from './processes/01_ingest/ingest'
+include { build_ubergraph } from './processes/01_ingest/build_ubergraph'
+include { build_equiv_groups } from './processes/01_ingest/build_equiv_groups'
+include { assign_ids } from './processes/02_assign_ids/assign_ids'
+include { merge_ingests } from './processes/03_merge/merge_ingests'
+include { index } from './processes/04_index/index'
+include { link } from './processes/05_link/link'
+include { merge_graph_metadata_jsons } from './processes/05_link/merge_graph_metadata_jsons'
+include { create_compressed_blobs } from './processes/06_create_neo_db/create_compressed_blobs'
+include { prepare_postgres_blobs } from './processes/08_create_postgres/prepare_postgres_blobs'
+include { prepare_neo } from './processes/06_create_neo_db/neo/prepare_neo'
+include { create_neo_ids_csv } from './processes/06_create_neo_db/neo/create_neo_ids_csv'
+include { create_neo } from './processes/06_create_neo_db/neo/create_neo'
+include { package_neo } from './processes/06_create_neo_db/neo/package_neo'
+include { prepare_postgres_edges } from './processes/08_create_postgres/prepare_postgres_edges'
+include { prepare_postgres_autocomplete } from './processes/08_create_postgres/prepare_postgres_autocomplete'
+include { prepare_postgres_mat_queries } from './processes/08_create_postgres/prepare_postgres_mat_queries'
+include { prepare_postgres_nodes } from './processes/08_create_postgres/prepare_postgres_nodes'
+include { create_postgres } from './processes/08_create_postgres/create_postgres'
+include { populate_external_postgres } from './processes/08_create_postgres/populate_external_postgres'
+include { load_external_queries } from './processes/08_create_postgres/load_external_queries'
+include { package_queries } from './processes/08_create_postgres/package_queries'
+include { package_postgres } from './processes/08_create_postgres/package_postgres'
+include { materialise_queries } from './processes/07_run_queries/run_materialised_queries'
+include { make_download_tables } from './processes/07_run_queries/make_download_tables'
+include { link_results } from './processes/07_run_queries/link_results'
+include { test_query_templates } from './processes/09_integration_tests/test_query_templates'
+include { render_docs_pdf } from './processes/09_integration_tests/render_docs_pdf'
+include { construct_release; publish_build } from './processes/10_package_release/construct_release'
+include { package_release } from './processes/10_package_release/package_release'
 
 workflow {
 
     def subgraph_names = params.subgraphs.tokenize(',')
+
+    // out/BUILD says which build each graph in out/ is of. From here on the
+    // files there are being replaced, so it goes until this run has finished
+    // and writes it again (publish_build, the last step; also on a resume
+    // that makes nothing anew): an update of the queries (queries.nf) refuses
+    // an out/ without it rather than link one build's results by another's
+    // files, or run queries into the results store while this run does.
+    file("${params.out}/BUILD").delete()
 
     // Load all subgraph and datasource configurations
     def configs = [:]
@@ -326,85 +351,75 @@ workflow {
         .map { sg, neo_inputs -> [sg, sortPaths(neo_inputs)] }
     // → [sg, [csv1, csv2, ...]]
 
-    neo_db = create_neo(neo_csvs_per_sg, Channel.value(params.neo_mem))
-    // neo_db: [sg, sg_neo4j/]
+    // The store, and with it the identity of the graph's build (see create_neo)
+    create_neo(neo_csvs_per_sg, Channel.value(params.neo_mem), Channel.value(params.dataload_home))
+    neo_db = create_neo.out.db
+    // neo_db: [sg, sg_neo4j/]   (with a BUILD file)
+    builds = create_neo.out.build
+    // builds: [sg, sg_build.json]
 
-    // === STEP 7: RUN QUERIES (per-subgraph) ===
-    // The templates directory is passed twice: as a path (staged for the
-    // script) and as a content fingerprint (see dirFingerprint), so that a
-    // changed template re-materialises and re-packages on resume.
-    query_templates_fp = dirFingerprint(params.query_yamls_path)
-    queries_input = neo_db
-        .map { sg, neo -> [sg, neo, file(params.query_yamls_path), query_templates_fp] }
-    // → [sg, neo_dir, query_yamls_path, fingerprint]
-
-    run_materialised_queries(
-        queries_input,
-        Channel.value(params.neo_query_mem),
-        Channel.value(params.out)
-    )
-    // .metadata: [sg, queries.json]
-    // .results: [sg, [*.results.jsonl]]
-    // .metadatas: [sg, [*.json]]
-
-    // Flatten results to per-file
-    results_flat = run_materialised_queries.out.results
-        .flatMap { sg, result_files ->
-            sortPaths(result_files).collect { f -> [sg, f] }
-        }
-
-    // Each query's metadata json, which names its storage table and its typed
-    // columns, keyed on [sg, query_id] via the filename ({qid}.json).
-    // queries.json is the per-subgraph list, not a per-query file.
-    mat_query_metas = run_materialised_queries.out.metadatas
-        .flatMap { sg, files ->
-            (files instanceof List ? files : [files])
-                .findAll { f -> f.simpleName != 'queries' }
-                .collect { f -> [[sg, f.simpleName], f] }
-        }
-
-    // The tables people download: [sg, {qid}.results.jsonl, {qid}.json]
-    download_tables_input = results_flat
-        .map { sg, f -> [[sg, f.simpleName], f] }
-        .combine(mat_query_metas, by: 0)
-        .map { key, results, meta -> [key[0], results, meta] }
-
-    make_download_tables(download_tables_input, Channel.value(params.out))
-
-    // link_results needs [sg, results_file, entity_metadata, groups]
-    link_results_input = results_flat
-        .combine(indexed.entity_metadata_jsonl, by: 0)
-        .combine(groups, by: 0)
-    // → [sg, results_file, entity_meta, groups]
-
-    linked_results = link_results(link_results_input)
-    // linked_results: [sg, linked_results.jsonl]
-
-    // Add query metadata to graph metadata (per-subgraph)
-    add_meta_input = run_materialised_queries.out.metadata
-        .combine(merge_graph_metadata_jsons.out, by: 0)
-    // → [sg, queries.json, merged_graph_meta]
-
-    add_query_metadatas_to_graph_metadata(
-        add_meta_input,
+    // The graph's metadata with its build: what the database and the release carry.
+    stamp_graph_metadata(
+        merge_graph_metadata_jsons.out.join(builds),
+        Channel.value(params.dataload_home),
         Channel.value(params.out)
     )
     // → [sg, sg_metadata.json]
+
+    // === STEP 7: RUN QUERIES (per-subgraph) ===
+    // What the results store lacks of each graph's queries is run, and the
+    // manifest of them all is read from the store (see materialise_queries):
+    // the store says what has been run, not Nextflow's cache.
+    queries_input = neo_db
+        .join(builds)
+        .map { sg, neo, build_json -> [sg, neo, build_json, file(params.query_yamls_path), ""] }
+    // → [sg, neo_dir, build.json, query_yamls_path, only]; a dataload materialises
+    // every query: what it packs and loads is the whole of a build's queries
+
+    file(params.query_store).mkdirs()
+    materialise_queries(
+        queries_input,
+        Channel.value(file(params.query_store)),
+        Channel.value(params.neo_query_mem),
+        Channel.value(params.dataload_home),
+        Channel.value(params.out)
+    )
+    // .metadata: [sg, queries.json]
+    // .manifest: [sg, manifest.json]
+
+    // One item per query, from the manifest: where its results and metadata
+    // are in the store. The store's paths are the same from run to run, so
+    // what follows (linking, the table files, the Postgres tables) is cached
+    // for every query that did not change.
+    query_files = materialise_queries.out.manifest
+        .flatMap { sg, manifest ->
+            new JsonSlurper().parseText(manifest.text).collect { q -> [sg, q.id, file(q.results), file(q.metadata)] }
+        }
+    // → [sg, query_id, results.jsonl, metadata.json]
+
+    // The tables people download
+    make_download_tables(query_files, Channel.value(params.out))
+
+    // link_results needs [sg, query_id, results_file, entity_metadata, groups]
+    link_results_input = query_files
+        .map { sg, query_id, results, meta -> [sg, query_id, results] }
+        .combine(indexed.entity_metadata_jsonl, by: 0)
+        .combine(groups, by: 0)
+
+    linked_results = link_results(link_results_input)
+    // linked_results: [sg, query_id, linked_results.jsonl]
 
     // === STEP 8: PREPARE AUTOCOMPLETE + MATERIALISED QUERY DATA FOR POSTGRES ===
     prepare_postgres_autocomplete(indexed.names_txt)
     // autocomplete_pgbin: [sg, autocomplete_pgbin]
 
-    // Pair each query's linked results with its metadata json, keyed on
-    // [sg, query_id] via filenames: {qid}.linked_results.jsonl / {qid}.json.
+    // Pair each query's linked results with its metadata json
     prepare_mat_queries_input = linked_results
-        .map { sg, f -> [[sg, f.simpleName], f] }
-        .combine(mat_query_metas, by: 0)
-        .map { key, linked, meta -> [key[0], linked, meta] }
-    // → [sg, linked_results.jsonl, {qid}.json]
+        .join(query_files.map { sg, query_id, results, meta -> [sg, query_id, meta] }, by: [0, 1])
+    // → [sg, query_id, linked_results.jsonl, metadata.json]
 
     prepare_postgres_mat_queries(prepare_mat_queries_input)
-    // mat_queries_pgbin/columns/indexes: [sg, matq_{sg}_{qid}.*]
+    // → [sg, query_id, [matq_{sg}_{qid}.pgbin, .columns, .indexes, .json]]
 
     // === STEP 8b: CREATE POSTGRESQL (cross-subgraph) ===
     // Pair edges with graph metadata for prepare_postgres_edges
@@ -446,42 +461,54 @@ workflow {
         .map { sg, f -> f }
         .collect()
         .map { files -> sortPaths(files) }
-    all_mat_queries_pgbins = prepare_postgres_mat_queries.out.mat_queries_pgbin
-        .map { sg, f -> f }
-        .collect()
-        .map { files -> sortPaths(files) }
-    all_mat_queries_cols = prepare_postgres_mat_queries.out.columns
-        .map { sg, f -> f }
-        .collect()
-        .map { files -> sortPaths(files) }
-    all_mat_queries_indexes = prepare_postgres_mat_queries.out.indexes
-        .map { sg, f -> f }
-        .collect()
-        .map { files -> sortPaths(files) }
-    all_metadata_jsons = add_query_metadatas_to_graph_metadata.out
+    all_metadata_jsons = stamp_graph_metadata.out
         .map { sg, meta -> meta }
         .collect()
         .map { files -> sortPaths(files) }
+    // Every query table of every graph: four files each, named after the
+    // table. A graph may have none, so the list may be empty.
+    all_query_tables = prepare_postgres_mat_queries.out
+        .flatMap { sg, query_id, files -> files }
+        .collect()
+        .ifEmpty([])
+        .map { files -> sortPaths(files) }
 
-    // create_postgres always runs (produces the packaged release artifact)
+    // create_postgres always runs (produces the packaged release artifact):
+    // the base only. The query tables are not its inputs, so a changed query
+    // does not build the database again.
     postgres_db = create_postgres(
         all_edges_pgbins, all_edges_cols,
         all_nodes_pgbins, all_nodes_cols,
         all_blobs_pgbins,
         all_autocomplete_pgbins,
-        all_mat_queries_pgbins, all_mat_queries_cols, all_mat_queries_indexes,
         all_metadata_jsons
     )
 
-    // populate_external_postgres is optional, runs in addition to create_postgres
+    // The query tables and the templates, packed beside the release
+    // The templates directory is passed twice: as a path (staged for the
+    // script) and as a content fingerprint (see dirFingerprint), so that an
+    // edited template is packed again on resume.
+    package_queries(
+        all_query_tables,
+        Channel.fromPath("${params.grebi_home}/query_templates"),
+        Channel.value(dirFingerprint(params.query_yamls_path)),
+        Channel.value(params.out)
+    )
+    queries_tgz = package_queries.out.archive
+
+    // populate_external_postgres is optional, runs in addition to create_postgres:
+    // the base, and then the query tables, each swapped into place
     if (params.external_postgres) {
         populate_external_postgres(
             all_edges_pgbins, all_edges_cols,
             all_nodes_pgbins, all_nodes_cols,
             all_blobs_pgbins,
             all_autocomplete_pgbins,
-            all_mat_queries_pgbins, all_mat_queries_cols, all_mat_queries_indexes,
             all_metadata_jsons
+        )
+        load_external_queries(
+            all_query_tables,
+            populate_external_postgres.out.map { it.toString() }
         )
     }
 
@@ -492,17 +519,17 @@ workflow {
     }
 
     // === CONSTRUCT & PACKAGE RELEASE ===
-    release_dir = construct_release(
+    construct_release(
         neo_db.map { sg, neo -> neo }.collect(),
         postgres_db,
-        add_query_metadatas_to_graph_metadata.out.map { sg, meta -> meta }.collect(),
-        Channel.fromPath("${params.grebi_home}/query_templates"),
+        stamp_graph_metadata.out.map { sg, meta -> meta }.collect(),
+        builds.map { sg, build_json -> build_json }.collect().map { files -> sortPaths(files) },
         Channel.value(params.subgraphs),
         Channel.value(params.out),
         Channel.value(params.docker_image),
-        Channel.value(params.dataload_home),
-        Channel.value(query_templates_fp)
+        Channel.value(params.dataload_home)
     )
+    release_dir = construct_release.out.release
 
     release_tgz = package_release(
         release_dir,
@@ -511,12 +538,13 @@ workflow {
 
     // === RUN INTEGRATION TESTS ===
     // With an external Postgres the tests run materialised-only against it (see
-    // test_query_templates.nf), so they must wait for its populate to finish.
+    // test_query_templates.nf), so they must wait for its queries to be loaded.
     external_done = params.external_postgres
-        ? populate_external_postgres.out.map { it.toString() }
+        ? load_external_queries.out.map { it.toString() }
         : Channel.value('none')
     test_query_templates(
         release_tgz,
+        queries_tgz,
         Channel.value(dirFingerprint("${params.grebi_home}/tests/expected_output")),
         external_done,
         Channel.value(params.external_postgres),
@@ -530,6 +558,15 @@ workflow {
         Channel.value(params.integration_pg_work_mem),
         Channel.value(params.integration_pg_maintenance_work_mem),
         Channel.value(params.integration_pg_max_wal_size)
+    )
+
+    // === out/BUILD, LAST ===
+    // When the tests have passed and each store is packed: an update of the
+    // queries takes an out/ with a BUILD file for a finished build.
+    publish_build(
+        construct_release.out.build,
+        test_query_templates.out.log.combine(neo_tgz.collect()).map { true },
+        Channel.value(params.out)
     )
 
     // === RENDER DOCS PDF ===

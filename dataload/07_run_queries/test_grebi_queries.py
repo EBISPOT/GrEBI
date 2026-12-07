@@ -1,0 +1,385 @@
+#!/usr/bin/env python3
+"""Unit tests for the identity of a query, the results store and the plan (no Neo4j, no PostgreSQL)."""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import grebi_materialise as gm
+import grebi_queries as gq
+
+BUILD = {"id": "11111111aaaa", "name": "brave_lovelace"}
+
+
+def template(**changes):
+    t = {
+        "title": "Genes of a disease",
+        "description": "d",
+        "graphs": ["g1"],
+        "cypher_match_fragment": "MATCH (disease)-[:`biolink:broad_match`*0..1]->(root)-[:sourceId]->(:Id {id: $disease_id})\n"
+                                 "MATCH (gene)-[:assoc]->(disease)",
+        "cypher_return_fragment": "RETURN DISTINCT disease { .id } AS disease, gene { .id } AS gene",
+        "params": [{"param_id": "disease_id", "param_type": "SourceId", "values_under": "mondo:0000001"}],
+        "result_columns": [{"column_id": "disease", "column_type": "GraphNodeId", "facet": True},
+                           {"column_id": "gene", "column_type": "GraphNodeId"}],
+        "examples": [{"title": "asthma", "params": {"disease_id": "mondo:0004979"}}],
+    }
+    t.update(changes)
+    return t
+
+
+class TestQueryHash(unittest.TestCase):
+    def hash(self, t=None, subgraph="g1", query_id="q", build="11111111-aaaa"):
+        return gm.query_hash(t or template(), subgraph, query_id, build)
+
+    def test_is_stable_and_short(self):
+        self.assertEqual(self.hash(), self.hash())
+        self.assertRegex(self.hash(), r"^[0-9a-f]{32}$")
+
+    def test_what_people_read_is_no_part_of_it(self):
+        relabelled = template(title="Another title", description="another", topics=["x"],
+                              examples=[{"title": "copd", "params": {"disease_id": "mondo:0005002"}}])
+        self.assertEqual(self.hash(), self.hash(relabelled))
+        # nor are the settings that only gate a run
+        self.assertEqual(self.hash(), self.hash(template(materialise={"budget_rows": 5, "allow_empty": True})))
+
+    def test_the_cypher_the_columns_and_the_serving_are(self):
+        base = self.hash()
+        self.assertNotEqual(base, self.hash(template(cypher_return_fragment="RETURN DISTINCT disease { .id } AS disease, gene { .id, .name } AS gene")))
+        self.assertNotEqual(base, self.hash(template(params=[{"param_id": "disease_id", "param_type": "SourceId", "values_under": "mondo:0000002"}])))
+        self.assertNotEqual(base, self.hash(template(result_columns=[{"column_id": "disease", "column_type": "GraphNodeId"},
+                                                                    {"column_id": "gene", "column_type": "GraphNodeId"}])),
+                            "a facet is a serving attribute of a column")
+        # exact rather than descendants: another way of serving the same rows
+        bare = template(cypher_match_fragment="MATCH (disease)-[:sourceId]->(:Id {id: $disease_id})\nMATCH (gene)-[:assoc]->(disease)")
+        self.assertNotEqual(base, self.hash(bare))
+
+    def test_the_build_the_graph_and_the_table_are(self):
+        base = self.hash()
+        self.assertNotEqual(base, self.hash(build="22222222-bbbb"), "rows name nodes by the ids of their build")
+        self.assertNotEqual(base, self.hash(subgraph="g2"))
+        self.assertNotEqual(base, self.hash(query_id="other"))
+
+    def test_the_runner_version_is(self):
+        base = self.hash()
+        was = gm.RUNNER_VERSION
+        try:
+            gm.RUNNER_VERSION = "next"
+            self.assertNotEqual(base, self.hash())
+        finally:
+            gm.RUNNER_VERSION = was
+
+    def test_a_template_that_cannot_be_derived_has_none(self):
+        with self.assertRaises(ValueError):
+            self.hash(template(cypher_match_fragment="MATCH (gene)-[:assoc]->(disease)"))
+
+
+class TestTemplates(unittest.TestCase):
+    def test_templates_are_read_from_subdirectories_by_file_name(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "disease"))
+            Path(d, "disease", "b_query.yaml").write_text("title: B\nmaterialise: false\n")
+            Path(d, "a_query.yaml").write_text("title: A\n")
+            Path(d, "_topics.yaml").write_text("topics: []\n")
+            Path(d, "notes.txt").write_text("x")
+            templates = gq.load_templates(d)
+        self.assertEqual(list(templates), ["a_query", "b_query"])
+        self.assertEqual(templates["b_query"]["title"], "B")
+
+    def test_materialised_for_a_subgraph(self):
+        templates = {
+            "here": template(),
+            "elsewhere": template(graphs=["g2"]),
+            "live": template(materialise=False),
+            "allowed": template(graphs=["g2"], materialise={"run_for_subgraphs": ["g1"]}),
+        }
+        self.assertEqual(sorted(gq.materialised_for(templates, "g1")), ["allowed", "here"])
+        self.assertEqual(sorted(gq.query_hashes(templates, "g1", "s")), ["allowed", "here"])
+
+    def test_every_underivable_template_is_reported(self):
+        templates = {"ok": template(),
+                     "no_anchor": template(cypher_match_fragment="MATCH (gene)-[:assoc]->(disease)"),
+                     "nothing": {"title": "x"}}
+        errors = gq.derive_all(templates)
+        self.assertEqual(sorted(errors), ["no_anchor", "nothing"])
+        self.assertIn("anchor", errors["no_anchor"])
+
+    def test_metadata_names_the_table_the_build_and_the_hash(self):
+        m = gq.query_metadata(template(), "g1", "genes", BUILD, "MATCH ...")
+        self.assertEqual(m["id"], "genes")
+        self.assertEqual(m["table"], "matq_g1_genes")
+        self.assertEqual(m["build"], BUILD)
+        self.assertEqual(m["query_hash"], gm.query_hash(template(), "g1", "genes", BUILD["id"]))
+        self.assertEqual(m["kind"], "parameterised")
+        self.assertEqual(m["closure_key"], "nid")
+        self.assertNotIn("cypher_query", m)
+        standalone = {"title": "All", "result_columns": [{"column_id": "a", "column_type": "string"}],
+                      "materialise": {"cypher": "RETURN 1 AS a", "uses_datasources": ["X"]}}
+        m = gq.query_metadata(standalone, "g1", "all", BUILD, "RETURN 1 AS a")
+        self.assertEqual((m["kind"], m["cypher_query"], m["uses_datasources"]), ("standalone", "RETURN 1 AS a", ["X"]))
+
+
+class TestStore(unittest.TestCase):
+    def test_a_query_is_in_the_store_once_committed_and_replaces_its_earlier_results(self):
+        with tempfile.TemporaryDirectory() as store:
+            self.assertFalse(gq.in_store(store, "g1", "q", "h1"))
+
+            staged = gq.staging_dir(store, "g1", "q", "h1")
+            (staged / gq.RESULTS).write_text('{"a": 1}\n')
+            # written but not committed: an interrupted run leaves nothing a later run takes for done
+            self.assertFalse(gq.in_store(store, "g1", "q", "h1"))
+
+            final = gq.commit_to_store(store, "g1", "q", "h1", staged, {"id": "q", "num_results": 1})
+            self.assertTrue(gq.in_store(store, "g1", "q", "h1"))
+            self.assertEqual(final, Path(store) / "g1" / "q" / "h1")
+            self.assertFalse(staged.exists())
+            self.assertEqual(gq.stored_metadata(store, "g1", "q", "h1"), {"id": "q", "num_results": 1})
+
+            # the template changes: its new result takes the place of the old
+            staged = gq.staging_dir(store, "g1", "q", "h2")
+            (staged / gq.RESULTS).write_text("")
+            gq.commit_to_store(store, "g1", "q", "h2", staged, {"id": "q"})
+            self.assertTrue(gq.in_store(store, "g1", "q", "h2"))
+            self.assertFalse(gq.in_store(store, "g1", "q", "h1"))
+            self.assertEqual(sorted(os.listdir(Path(store) / "g1" / "q")), ["h2"])
+
+    def test_queries_and_graphs_are_kept_apart(self):
+        with tempfile.TemporaryDirectory() as store:
+            for sg, q in (("g1", "a"), ("g1", "b"), ("g2", "a")):
+                staged = gq.staging_dir(store, sg, q, "h")
+                (staged / gq.RESULTS).write_text("")
+                gq.commit_to_store(store, sg, q, "h", staged, {"id": q, "subgraph": sg})
+            self.assertTrue(all(gq.in_store(store, sg, q, "h") for sg, q in (("g1", "a"), ("g1", "b"), ("g2", "a"))))
+
+    def test_what_an_interrupted_run_left_is_cleared(self):
+        with tempfile.TemporaryDirectory() as store:
+            staged = gq.staging_dir(store, "g1", "q", "h1")
+            (staged / gq.RESULTS).write_text("half a result")
+            again = gq.staging_dir(store, "g1", "q", "h1")
+            self.assertEqual(os.listdir(again), [])
+            # a directory without its metadata is not a result
+            (Path(store) / "g1" / "q" / "h9").mkdir()
+            (Path(store) / "g1" / "q" / "h9" / gq.RESULTS).write_text("")
+            self.assertFalse(gq.in_store(store, "g1", "q", "h9"))
+
+
+    def test_results_of_other_builds_are_forgotten(self):
+        with tempfile.TemporaryDirectory() as store:
+            def keep(query_id, query_hash, build, subgraph="g1"):
+                staged = gq.staging_dir(store, subgraph, query_id, query_hash)
+                (staged / gq.RESULTS).write_text("{}\n")
+                gq.commit_to_store(store, subgraph, query_id, query_hash, staged, {"id": query_id, "build": build})
+
+            earlier = {"id": "earlier", "name": "calm_turing"}
+            keep("genes", "h1", BUILD)
+            keep("dropped_template", "h2", earlier)
+            keep("genes", "h3", earlier, subgraph="g2")
+            running = gq.staging_dir(store, "g1", "traits", "h4")
+
+            self.assertEqual(gq.forget_other_builds(store, "g1", BUILD), ["dropped_template"])
+            self.assertTrue(gq.in_store(store, "g1", "genes", "h1"))
+            self.assertFalse((Path(store) / "g1" / "dropped_template").exists())
+            self.assertTrue(running.is_dir(), "a query that is running is left alone")
+            self.assertTrue(gq.in_store(store, "g2", "genes", "h3"), "another graph's results are its own business")
+            self.assertEqual(gq.forget_other_builds(store, "g1", BUILD), [])
+            self.assertEqual(gq.forget_other_builds(store, "no_such_graph", BUILD), [])
+
+
+class TestRunnerAndStore(unittest.TestCase):
+    """What the runner says of the store without running anything: the two steps either side of Neo4j."""
+
+    RUNNER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "run_queries.dockerpy")
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        d = Path(self.dir.name)
+        self.templates, self.store, self.build = d / "templates", d / "store", d / "build.json"
+        self.templates.mkdir()
+        self.store.mkdir()
+        self.build.write_text(json.dumps(BUILD))
+        for query_id in ("genes", "drugs"):
+            (self.templates / f"{query_id}.yaml").write_text(json.dumps(template()))   # JSON is YAML
+        (self.templates / "elsewhere.yaml").write_text(json.dumps(template(graphs=["g2"])))
+
+    def runner(self, *args):
+        return subprocess.run([sys.executable, self.RUNNER, str(self.templates), "--store", str(self.store),
+                               "--build", str(self.build), *args],
+                              capture_output=True, text=True, env=dict(os.environ, GREBI_SUBGRAPH="g1"))
+
+    def keep(self, query_id):
+        query_hash = gm.query_hash(template(), "g1", query_id, BUILD["id"])
+        staged = gq.staging_dir(self.store, "g1", query_id, query_hash)
+        (staged / gq.RESULTS).write_text("{}\n")
+        gq.commit_to_store(self.store, "g1", query_id, query_hash, staged,
+                           gq.query_metadata(template(), "g1", query_id, BUILD, "MATCH ..."))
+        return query_hash
+
+    def test_what_the_store_lacks_is_what_is_to_run(self):
+        self.assertEqual(self.runner("--missing").stdout, "drugs,genes\n")
+        self.keep("genes")
+        self.assertEqual(self.runner("--missing").stdout, "drugs\n")
+        self.assertEqual(self.runner("--missing", "--only", "genes,elsewhere").stdout, "\n")
+        self.keep("drugs")
+        answer = self.runner("--missing")
+        self.assertEqual((answer.returncode, answer.stdout), (0, "\n"))
+        # an edited template is another query: the store lacks it
+        (self.templates / "genes.yaml").write_text(json.dumps(template(
+            cypher_return_fragment="RETURN DISTINCT disease { .id } AS disease, gene { .id, .name } AS gene")))
+        self.assertEqual(self.runner("--missing").stdout, "genes\n")
+
+    def test_the_manifest_is_read_from_the_store(self):
+        out = Path(self.dir.name) / "out"
+        refused = self.runner("--manifest-only", "--out", str(out))
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("has no results of drugs, genes", refused.stderr)
+
+        genes = self.keep("genes")
+        made = self.runner("--manifest-only", "--only", "genes", "--out", str(out))
+        self.assertEqual(made.returncode, 0, made.stderr)
+        manifest = json.loads((out / "manifest.json").read_text())
+        self.assertEqual([(q["id"], q["query_hash"], q["ran"]) for q in manifest], [("genes", genes, False)])
+        self.assertEqual(manifest[0]["results"], str(self.store / "g1" / "genes" / genes / gq.RESULTS))
+        self.assertTrue(os.path.isfile(manifest[0]["metadata"]))
+        # the list a release publishes has every query the store holds, asked for or not
+        self.keep("drugs")
+        self.runner("--manifest-only", "--only", "genes", "--out", str(out))
+        self.assertEqual([q["id"] for q in json.loads((out / "queries.json").read_text())], ["drugs", "genes"])
+
+    def test_a_template_that_cannot_be_derived_stops_it_before_anything_runs(self):
+        (self.templates / "broken.yaml").write_text(json.dumps(template(cypher_match_fragment="MATCH (gene)-[:assoc]->(disease)")))
+        answer = self.runner("--missing")
+        self.assertNotEqual(answer.returncode, 0)
+        self.assertIn("broken", answer.stderr)
+        self.assertEqual(answer.stdout, "")
+
+
+class TestQueriesContents(unittest.TestCase):
+    def test_an_archive_is_described_by_its_tables_hashes_and_its_templates_content(self):
+        import queries_contents
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "tables").mkdir()
+            (Path(d) / "query_templates" / "disease").mkdir(parents=True)
+            (Path(d) / "tables" / "matq_g1_genes.json").write_text(json.dumps({"id": "genes", "query_hash": "h1"}))
+            (Path(d) / "tables" / "matq_g1_genes.pgbin").write_text("rows")
+            (Path(d) / "query_templates" / "disease" / "genes.yaml").write_text("title: Genes\n")
+            first = queries_contents.contents(d)
+            self.assertEqual(first["tables"], {"matq_g1_genes": "h1"})
+            self.assertEqual(queries_contents.contents(d), first)
+
+            # a table of another hash, an edited template, a template moved: each is another archive
+            (Path(d) / "tables" / "matq_g1_genes.json").write_text(json.dumps({"id": "genes", "query_hash": "h2"}))
+            self.assertEqual(queries_contents.contents(d)["tables"], {"matq_g1_genes": "h2"})
+            (Path(d) / "query_templates" / "disease" / "genes.yaml").write_text("title: Genes of a disease\n")
+            edited = queries_contents.contents(d)["templates"]
+            self.assertNotEqual(edited, first["templates"])
+            os.rename(Path(d) / "query_templates" / "disease" / "genes.yaml", Path(d) / "query_templates" / "genes.yaml")
+            self.assertNotEqual(queries_contents.contents(d)["templates"], edited)
+
+
+class TestAssembleQueries(unittest.TestCase):
+    """What goes in queries.tar.xz after an update, and what leaves out/."""
+
+    def setUp(self):
+        import assemble_queries
+        self.assemble = assemble_queries
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.out = Path(self.dir.name) / "out"
+        (self.out / "query_tables").mkdir(parents=True)
+        (self.out / "BUILD").write_text(json.dumps({"graphs": {"g1": BUILD, "g2": BUILD}}))
+
+    def table(self, graph, query_id, query_hash, build=BUILD):
+        d = self.out / "query_tables" / graph
+        d.mkdir(exist_ok=True)
+        name = f"matq_{graph}_{query_id}"
+        (d / f"{name}.json").write_text(json.dumps({"id": query_id, "query_hash": query_hash, "build": build}))
+        for suffix in ("pgbin", "columns", "indexes"):
+            (d / f"{name}.{suffix}").write_text("")
+        return name
+
+    def names(self, files):
+        return sorted({os.path.basename(f).rsplit(".", 1)[0] for f in files})
+
+    def test_only_the_tables_the_database_holds_are_packed(self):
+        self.table("g1", "same", "h1")
+        self.table("g1", "edited", "h-old")               # the update made its new table; this is what out/ still has
+        self.table("g1", "dropped", "h3")                 # the plan removes it
+        self.table("g1", "long_gone", "h4")               # a template deleted two dataloads ago: no row in the database
+        self.table("g1", "left_out", "h-old")             # changed, but the update is kept to other queries
+        self.table("g1", "never_loaded", "h6")            # an update made it and failed before loading it
+        self.table("g2", "theirs", "h7")                  # a graph the plan does not cover, of this build
+        self.table("g2", "stale", "h8", build={"id": "earlier"})
+        self.table("g3", "of_a_graph_no_longer_built", "h9")
+        plan = {"graphs": {"g1": {"removed": ["dropped"],
+                                  "loaded": {"same": "h1", "edited": "h-old", "dropped": "h3", "left_out": "h-old"}}},
+                "to_remove": {"g1": ["dropped"]}}
+        files = self.assemble.unchanged_tables(str(self.out), plan)
+        self.assertEqual(self.names(files),
+                         ["matq_g1_edited", "matq_g1_left_out", "matq_g1_same", "matq_g2_theirs"])
+        self.assertEqual(len(files), 16, "the four files of each")
+
+    def test_what_the_plan_removes_leaves_out(self):
+        self.table("g1", "same", "h1")
+        self.table("g1", "dropped", "h3")
+        results = self.out / "query_results" / "g1"
+        results.mkdir(parents=True)
+        for query_id in ("same", "dropped"):
+            for suffix in ("csv.gz", "parquet", "jsonl"):
+                (results / f"{query_id}.{suffix}").write_text("")
+        # queries.json is published as a link into a task directory
+        (Path(self.dir.name) / "task.json").write_text(json.dumps([{"id": "same"}, {"id": "dropped"}]))
+        os.symlink(Path(self.dir.name) / "task.json", results / "queries.json")
+        plan = {"graphs": {"g1": {"removed": ["dropped"], "loaded": {"same": "h1", "dropped": "h3"}}},
+                "to_remove": {"g1": ["dropped"], "g2": []}}
+
+        removed = self.assemble.forget_removed(str(self.out), plan)
+        self.assertEqual(len(removed), 6)
+        self.assertEqual(sorted(os.listdir(self.out / "query_tables" / "g1")),
+                         ["matq_g1_same.columns", "matq_g1_same.indexes", "matq_g1_same.json", "matq_g1_same.pgbin"])
+        self.assertEqual(sorted(os.listdir(results)),
+                         ["dropped.jsonl", "queries.json", "same.csv.gz", "same.jsonl", "same.parquet"])
+        self.assertEqual(json.loads((results / "queries.json").read_text()), [{"id": "same"}])
+        self.assertEqual(len(json.loads((Path(self.dir.name) / "task.json").read_text())), 2, "the task's file is left")
+
+    def test_the_command_adds_what_the_update_did_not_make(self):
+        self.table("g1", "same", "h1")
+        self.table("g1", "edited", "h-old")
+        tables = Path(self.dir.name) / "tables"
+        tables.mkdir()
+        (tables / "matq_g1_edited.json").write_text(json.dumps({"id": "edited", "query_hash": "h-new"}))
+        plan = Path(self.dir.name) / "plan.json"
+        plan.write_text(json.dumps({"graphs": {"g1": {"removed": [], "loaded": {"same": "h1", "edited": "h-old"}}},
+                                    "to_remove": {"g1": []}}))
+        self.assemble.main(["--out", str(self.out), "--plan", str(plan), "--tables", str(tables)])
+        self.assertEqual(json.loads((tables / "matq_g1_edited.json").read_text())["query_hash"], "h-new")
+        self.assertTrue((tables / "matq_g1_same.pgbin").is_symlink())
+        # the other three files of the edited table are the new table's to bring, not the old one's
+        self.assertFalse((tables / "matq_g1_edited.pgbin").exists())
+
+
+class TestPlan(unittest.TestCase):
+    wanted = {"same": "h1", "edited": "h2", "added": "h3"}
+    loaded = {"same": "h1", "edited": "old", "dropped": "h4"}
+
+    def test_new_changed_unchanged_and_removed(self):
+        self.assertEqual(gq.plan(self.wanted, self.loaded),
+                         {"new": ["added"], "changed": ["edited"], "unchanged": ["same"], "removed": ["dropped"]})
+
+    def test_nothing_loaded_is_all_new_and_nothing_wanted_is_all_removed(self):
+        self.assertEqual(gq.plan(self.wanted, {})["new"], ["added", "edited", "same"])
+        self.assertEqual(gq.plan({}, self.loaded)["removed"], ["dropped", "edited", "same"])
+
+    def test_a_subset_touches_only_what_it_names_and_removes_nothing(self):
+        self.assertEqual(gq.plan(self.wanted, self.loaded, only=["edited", "same"]),
+                         {"new": [], "changed": ["edited"], "unchanged": ["same"], "removed": []})
+        with self.assertRaises(ValueError):
+            gq.plan(self.wanted, self.loaded, only=["dropped"])
+
+
+if __name__ == "__main__":
+    unittest.main()

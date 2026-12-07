@@ -36,6 +36,28 @@ if [ ! -f "$DATARELEASE_PATH/release.tar.xz" ]; then
   echo "release.tar.xz not found in $DATARELEASE_PATH"
   exit 1
 fi
+# The release is two files: release.tar.xz is the base of the build, which
+# changes only with a dataload, and queries.tar.xz the query templates and
+# tables, which an update of the queries replaces.
+if [ ! -f "$DATARELEASE_PATH/queries.tar.xz" ]; then
+  echo "queries.tar.xz not found in $DATARELEASE_PATH"
+  exit 1
+fi
+# Which build this is; the query tables are of it and go into no other.
+if [ ! -f "$DATARELEASE_PATH/BUILD" ]; then
+  echo "BUILD not found in $DATARELEASE_PATH"
+  exit 1
+fi
+# What linking a query's results needs, published so that the queries of the
+# release can be updated without a dataload.
+for SUBGRAPH in "${SUBGRAPHS[@]}"; do
+  for f in entity_metadata.jsonl groups.txt; do
+    if [ ! -f "$DATARELEASE_PATH/linking/$SUBGRAPH/$f" ]; then
+      echo "linking/$SUBGRAPH/$f not found in $DATARELEASE_PATH"
+      exit 1
+    fi
+  done
+done
 if [ ! -f "$DATARELEASE_PATH/postgres.tar.xz" ]; then
   echo "note: no standalone postgres.tar.xz in $DATARELEASE_PATH (postgres data is inside release.tar.xz)"
 fi

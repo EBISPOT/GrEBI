@@ -7,8 +7,10 @@
 //    scale could not even finish inside its time limit). Live-only templates
 //    are covered by the local mode.
 //
-//  * local (E2E / docs workflows): unpack the packaged release and boot the
-//    full stack from it, proving the artifact people deploy actually works.
+//  * local (E2E / docs workflows): unpack the packaged release and its
+//    queries and boot the full stack from them, proving the artifacts people
+//    deploy actually work. The stack loads the query tables into its database
+//    when it starts, as a deployed one does the first time.
 process test_query_templates {
     cache "lenient"
     memory "8 GB"
@@ -17,6 +19,7 @@ process test_query_templates {
 
     input:
     path(release_tgz)
+    path(queries_tgz)
     // content hash of tests/expected_output (read by the script through
     // grebi_home), so that resume re-runs the comparison after the committed
     // snapshots are updated
@@ -68,12 +71,13 @@ process test_query_templates {
         if [ -n "\${PGSSLMODE:-}" ]; then export GREBI_POSTGRES_SSLMODE="\$PGSSLMODE"; fi
         export GREBI_QUERY_TEMPLATES_PATH=${grebi_home}/query_templates
     else
-        echo "Extracting release tarball..."
+        echo "Extracting release tarball and its queries..."
         cat ${release_tgz} | xz -d -T0 | tar -xf -
+        cat ${queries_tgz} | xz -d -T0 | tar -xf -
         cd release
         export GREBI_POSTGRES_DATA=\$PWD/postgres_data
         export GREBI_SQLITE_SEARCH_PATH=\$PWD
-        export GREBI_QUERY_TEMPLATES_PATH=\$PWD/query_templates
+        export GREBI_QUERY_TEMPLATES_PATH=\$PWD/queries/query_templates
 
         # Configure Neo4j for the first subgraph (entrypoint discovers others)
         FIRST_SG=\$(echo "${subgraphs}" | cut -d',' -f1)

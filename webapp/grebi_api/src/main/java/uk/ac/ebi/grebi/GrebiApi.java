@@ -69,6 +69,7 @@ public class GrebiApi {
                 postgres = new GrebiPostgresRepo();
                 postgresGraphs = postgres.getGraphs();
                 metadata = new GrebiMetadataRepo(postgres.getPgClient());
+                metadata.startPolling();
                 break;
             } catch(Throwable e) {
                 System.out.println("Could not get graphs from one of the services. Retrying in 10 seconds...");
@@ -173,9 +174,14 @@ public class GrebiApi {
         NodeLookup lookup = new NodeLookup(postgres, limits, normaliser);
         OpenApi openApi = OpenApi.load();
 
-        // Serialized summary metadata per graph; the underlying metadata is loaded
-        // once at startup and never mutated, so this only ever needs building once.
+        // Serialized summary metadata per graph. The metadata document is loaded
+        // once at startup; the queries in it change when a load of queries swaps a
+        // table in, and what was made from them is then made again.
         final Map<String, String> summaryMetadataJson = new java.util.concurrent.ConcurrentHashMap<>();
+        metadata.addChangeListener(() -> {
+            summaryMetadataJson.clear();
+            postgres.forgetMaterialisedRowCounts();
+        });
 
         GrebiMcpServer mcpServer = new GrebiMcpServer(
             cypher, postgres, metadata, graphs, queryTemplates, lookup, stats

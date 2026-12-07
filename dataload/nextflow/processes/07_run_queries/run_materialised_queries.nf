@@ -1,35 +1,149 @@
-process run_materialised_queries {
-    cache "lenient"
-    memory "8 GB" 
-    time "48h"
-    cpus "4"
-    stageInMode "copy"
+// The materialised queries of a graph, run into the results store
+// (07_run_queries/run_queries.dockerpy). The store, not Nextflow's cache, is
+// what says a query has been run: it is outside every task directory, a query
+// is kept there as it finishes, and an update of the queries between
+// dataloads (queries.nf) changes it too. So none of these steps is ever served
+// from cache. Each run asks the store what it lacks, runs that, and reads the
+// manifest of what was asked for from the store again:
+//
+//   queries_to_run             which of the queries asked for the store lacks
+//   run_materialised_queries   run those; only for a graph that lacks some
+//   query_manifest             where each query asked for is in the store
+//
+// A query whose hash the store holds is not run again, so an edited template
+// costs its own query and a failure costs the query that failed: the run
+// reports every failure at the end, and the next attempt runs only those.
+
+// Which of the queries asked for the store lacks. It reads the templates and
+// the store and starts nothing.
+process queries_to_run {
+    cache false
+    memory "4 GB"
+    time "1h"
 
     input:
-    // query_templates_fingerprint is a content hash of query_yamls_path: a
-    // directory input is hashed by path only, so without it an edited template
-    // was served from cache on resume.
-    tuple val(subgraph), path(neo_db), path(query_yamls_path), val(query_templates_fingerprint)
-    val(neo_query_mem)
-    val(out_dir)
-
-    // Published under the graph: two graphs materialise the same templates,
-    // and side by side in one directory the second overwrote the first.
-    publishDir "${out_dir}/query_results/${subgraph}", overwrite: true, saveAs: { f -> f.replaceFirst('^query_results/', '') }
+    // only: query ids to keep the run to, comma-separated; empty for all of them
+    tuple val(subgraph), path(build_json), path(query_yamls_path), val(only)
+    // The results store. It is an input so that the container has it mounted.
+    path(query_store)
+    val(dataload_home)
 
     output:
-    tuple val(subgraph), path("query_results/queries.json"), emit: metadata
-    tuple val(subgraph), path("query_results/*.results.jsonl"), emit: results
-    tuple val(subgraph), path("query_results/*.json"), emit: metadatas
+    tuple val(subgraph), path("to_run.txt")
 
     script:
     """
     #!/usr/bin/env bash
     set -Eeuo pipefail
-    export NEO4J_HOME=${neo_db}
+    export GREBI_SUBGRAPH=${subgraph}
+    python3 ${dataload_home}/07_run_queries/run_queries.dockerpy ${query_yamls_path} \
+        --store \$(readlink -f ${query_store}) --build ${build_json} \
+        ${only ? "--only ${only}" : ""} --missing > to_run.txt
+    echo "${subgraph}: to run: \$(cat to_run.txt)"
+    """
+}
+
+// Run the queries the store lacks, each into the store as it finishes.
+process run_materialised_queries {
+    cache false
+    memory "8 GB"
+    time "48h"
+    cpus "4"
+
+    input:
+    // to_run: the query ids to run, comma-separated
+    tuple val(subgraph), path(neo_db), path(build_json), path(query_yamls_path), val(to_run)
+    // The results store: the task writes to it.
+    path(query_store)
+    val(neo_query_mem)
+    val(dataload_home)
+
+    output:
+    tuple val(subgraph), path("queries_run.txt")
+
+    script:
+    """
+    #!/usr/bin/env bash
+    set -Eeuo pipefail
+    # The store as it is, not copied: Neo4j is started on a copy the runner
+    # makes (the store is another task's output), unless the store is this
+    # run's to change.
+    export NEO4J_HOME=\$(readlink -f ${neo_db})
     export GREBI_SUBGRAPH=${subgraph}
     export NEO_MEM=${neo_query_mem}
-    mkdir query_results
-    PYTHONUNBUFFERED=true python3 /opt/grebi_dataload/07_run_queries/run_queries.dockerpy ${query_yamls_path}
+    export GREBI_NEO4J_IN_PLACE=${params.neo4j_in_place}
+    PYTHONUNBUFFERED=true python3 ${dataload_home}/07_run_queries/run_queries.dockerpy ${query_yamls_path} \
+        --store \$(readlink -f ${query_store}) \
+        --build ${build_json} \
+        --out query_results --only ${to_run}
+    echo "${to_run}" > queries_run.txt
     """
+}
+
+// Where each query asked for is in the store, and the list of the graph's
+// queries that a release publishes.
+process query_manifest {
+    cache false
+    memory "4 GB"
+    time "1h"
+
+    input:
+    tuple val(subgraph), path(build_json), path(query_yamls_path), val(only)
+    path(query_store)
+    val(dataload_home)
+    val(out_dir)
+
+    // Published under the graph: two graphs materialise the same templates,
+    // and side by side in one directory the second overwrote the first.
+    publishDir "${out_dir}/query_results/${subgraph}", overwrite: true, pattern: "query_results/queries.json", saveAs: { f -> f.replaceFirst('^query_results/', '') }
+
+    output:
+    tuple val(subgraph), path("query_results/queries.json"), emit: metadata
+    tuple val(subgraph), path("query_results/manifest.json"), emit: manifest
+
+    script:
+    """
+    #!/usr/bin/env bash
+    set -Eeuo pipefail
+    export GREBI_SUBGRAPH=${subgraph}
+    python3 ${dataload_home}/07_run_queries/run_queries.dockerpy ${query_yamls_path} \
+        --store \$(readlink -f ${query_store}) --build ${build_json} \
+        ${only ? "--only ${only}" : ""} --out query_results --manifest-only
+    """
+}
+
+workflow materialise_queries {
+    take:
+    graphs          // [sg, neo_dir, build.json, query_yamls_path, only]
+    query_store     // the results store
+    neo_query_mem
+    dataload_home
+    out_dir
+
+    main:
+    asked = graphs.map { sg, neo, build_json, templates, only -> [sg, build_json, templates, only] }
+
+    queries_to_run(asked, query_store, dataload_home)
+    to_run = queries_to_run.out.map { sg, f -> [sg, f.text.trim()] }
+    // → [sg, "id,id"]; empty when the store has everything asked for
+
+    run_materialised_queries(
+        graphs
+            .join(to_run)
+            .filter { sg, neo, build_json, templates, only, ids -> ids }
+            .map { sg, neo, build_json, templates, only, ids -> [sg, neo, build_json, templates, ids] },
+        query_store,
+        neo_query_mem,
+        dataload_home
+    )
+
+    // Each graph once: when its queries have run, or at once if it had none to run
+    ready = run_materialised_queries.out.map { sg, f -> [sg] }
+        .mix(to_run.filter { sg, ids -> !ids }.map { sg, ids -> [sg] })
+
+    query_manifest(ready.join(asked), query_store, dataload_home, out_dir)
+
+    emit:
+    manifest = query_manifest.out.manifest      // [sg, manifest.json]
+    metadata = query_manifest.out.metadata      // [sg, queries.json]
 }

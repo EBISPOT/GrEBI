@@ -502,10 +502,17 @@ API's CSV export of a query names nodes by the same rule.
 ### Serving (closure-at-query-time, metadata-driven)
 
 Serving reads its directives — table, columns, per-param `filters_column` +
-closure semantics — from the build's `graph_metadata` entry (`MaterialisedBuild`),
+closure semantics — from the query's entry as it was built (`MaterialisedBuild`),
 not from the deployed YAML, so it always matches the stored rows even when
-update-query-templates has moved the templates on since the dataload. Metadata
-without a `table` (a pre-typed-table build) falls back to live Cypher.
+the templates have moved on since the table was built. The entries are the rows
+of the `graph_queries` table, one per query, loaded with the query tables; the
+API composes `materialised_templates` and `materialised_queries` from them and
+reads them again every `GREBI_GRAPH_QUERIES_POLL_SECONDS`, so a table loaded
+between dataloads (see "Updating the queries without a dataload" in
+`deploying.md`) is served without a restart. A database loaded before
+`graph_queries` existed has the entries in lists inside `graph_metadata`, and is
+served from those. Metadata without a `table` (a pre-typed-table build) falls
+back to live Cypher.
 
 `GrebiPostgresClient.searchMaterialisedParameterised` resolves the queried value P
 to the set of node ids in its closure — P plus its `biolink:broad_match`

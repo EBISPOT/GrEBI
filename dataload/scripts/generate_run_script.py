@@ -23,9 +23,11 @@ def generate_run_script(subgraphs: str, image: str) -> str:
         # -------------------------------------------------------------------
         # grebi_dev.sh — start the GrEBI stack for subgraphs: {subgraphs}
         #
-        # Extract the release tarball and run this script from the extracted
-        # directory.  All databases are expected to be in the same directory
-        # as this script.
+        # Extract release.tar.xz and queries.tar.xz in the same place and run
+        # this script from the extracted directory.  The databases are expected
+        # to be in the same directory as this script, and the query templates
+        # and tables in queries/ beside them: the stack loads the tables into
+        # its database when it first starts.
         #
         # Requirements: Docker or Singularity/Apptainer
         #
@@ -181,8 +183,8 @@ def generate_run_script(subgraphs: str, image: str) -> str:
                 fi
             done
         done
-        if [ ! -d "$DATA_DIR/query_templates" ]; then
-            echo "ERROR: missing $DATA_DIR/query_templates/"
+        if [ ! -d "$DATA_DIR/queries/query_templates" ]; then
+            echo "ERROR: missing $DATA_DIR/queries/query_templates/ (extract queries.tar.xz where release.tar.xz was extracted)"
             missing=1
         fi
         if [ "$missing" -ne 0 ]; then
@@ -227,7 +229,7 @@ def generate_run_script(subgraphs: str, image: str) -> str:
         echo ""
 
         ENV_VARS=(
-            GREBI_QUERY_TEMPLATES_PATH=/data/query_templates
+            GREBI_QUERY_TEMPLATES_PATH=/data/queries/query_templates
             PUBLIC_URL=/
         )
         if [ -n "$GREBI_SERVICES_VAL" ]; then

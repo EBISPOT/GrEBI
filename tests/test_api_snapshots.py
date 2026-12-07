@@ -167,6 +167,8 @@ IGNORE_PATTERNS = [
     "*.start_time",
     "*.end_time",
     "*.time",
+    # which build the graph is of: its id and name, the session that made it and when
+    "subgraph_metadata.build",
 ]
 
 def _path_ignored(path: str) -> bool:
@@ -189,6 +191,8 @@ def compare_snapshots(actual: Dict, expected: Dict, path: str = "") -> List[str]
             all_keys = set(list(actual.keys()) + list(expected.keys()))
             for key in sorted(all_keys):
                 key_path = f"{path}.{key}" if path else key
+                if _path_ignored(key_path):
+                    continue
                 if key not in actual:
                     diffs.append(f"Missing key in actual: {key_path}")
                 elif key not in expected:

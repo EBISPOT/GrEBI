@@ -171,6 +171,7 @@ COPY tests/export_neo4j.py /opt/export_neo4j.py
 COPY tests/export_postgres.py /opt/export_postgres.py
 COPY tests/compare_snapshots.py /opt/compare_snapshots.py
 COPY tests/test_api_snapshots.py /opt/test_api_snapshots.py
+COPY webapp/combined_load_queries.sh /opt/load_queries.sh
 COPY webapp/combined_entrypoint.sh /opt/entrypoint.sh
 
 RUN chmod +x /opt/entrypoint.sh

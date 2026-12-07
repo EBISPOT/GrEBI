@@ -151,7 +151,7 @@ public class GrebiPostgresRepo {
     /**
      * The number of rows of a materialised table, or null when it cannot be
      * counted (the metadata names a table the database does not have). Counted
-     * once: the tables do not change while the API is up.
+     * once, until a load of queries changes the tables (forgetMaterialisedRowCounts).
      */
     public Long countMaterialisedRows(uk.ac.ebi.grebi.db.MaterialisedBuild build) {
         var known = materialisedRowCounts.get(build.table);
@@ -165,6 +165,11 @@ public class GrebiPostgresRepo {
         } catch (RuntimeException e) {
             return null;
         }
+    }
+
+    /** The query tables changed: their rows are counted again when next asked for. */
+    public void forgetMaterialisedRowCounts() {
+        materialisedRowCounts.clear();
     }
 
     public Map<String, Map<String, Object>> resolveSingleEdges(String graph, String nodeId,

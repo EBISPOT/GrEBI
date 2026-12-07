@@ -12,6 +12,10 @@
 # Example:
 #   ./tests/run_e2e.sh test_clique_merge
 #
+# The build of test_ai_anno is then also the subject of the tests of updating
+# queries without a dataload (tests/run_queries_e2e.sh): its templates are
+# edited, and the update run on the build this script has just made.
+#
 set -Eeuo pipefail
 
 SUBGRAPH="${1:?Usage: $0 <subgraph_name>}"
@@ -33,3 +37,7 @@ export GREBI_NF_EXTRA_ARGS="${GREBI_NF_EXTRA_ARGS:---export_snapshots true}"
 cd "${GREBI_HOME}"
 bash dataload/scripts/download_local.sh
 bash dataload/scripts/dataload_local.sh
+
+if [ "${SUBGRAPH}" = "test_ai_anno" ]; then
+    bash tests/run_queries_e2e.sh
+fi

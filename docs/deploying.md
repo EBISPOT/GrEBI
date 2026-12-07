@@ -562,7 +562,58 @@ curl "http://localhost:8090/api/v1/normalise_curies?iris_or_curies=http://purl.u
 The dataload produces two main database artefacts used to run the GrEBI stack: Neo4j and PostgreSQL. Each database stores different views over the same data (simple JSON objects for nodes and edges), with different purposes:
 
 * Postgres is used by the backend to drive most of the API endpoints used by the website. It stores nodes and edges with minimal metadata, embedding vectors with pgvector, graph metadata, and compressed JSON blobs used to resolve full node and edge objects. It also drives the free text lexical search and holds an autocomplete list derived from all of the names in the graph.
-* Neo4j is what the dataload runs the query templates against, to materialise their results into PostgreSQL tables. It stores nodes and edges with minimal metadata. Serving does not need it: the API answers from PostgreSQL alone, and the Helm chart deploys without Neo4j when `cypher.enabled` is false. Given a `grebi_cypher_service` (`GREBI_CYPHER_HOST`; the chart's default, and the all-in-one image), the API can also run a template that has no materialised table live, which is how new templates are tried out.
+* Neo4j is what the query templates are run against, to materialise their results into PostgreSQL tables: by the dataload, and between dataloads by an update of the queries (see [Updating the queries without a dataload](#updating-the-queries-without-a-dataload)). It stores nodes and edges with minimal metadata. Serving does not need it: the API answers from PostgreSQL alone, and a template that has no table yet says that it has not been built. Running such a template live is an optional feature for local development and the end to end tests: given a `grebi_cypher_service` (`GREBI_CYPHER_HOST`; the all-in-one image starts one, the Helm chart only with `cypher.enabled: true`), the API runs it against Neo4j.
+
+### What a dataload leaves
+
+A dataload publishes, in its `out/` directory:
+
+| | |
+|---|---|
+| `release.tar.xz` | the base of the build: the Neo4j stores, the PostgreSQL data directory without the query tables, each graph's metadata and the run script. It changes only with a dataload. |
+| `queries.tar.xz` | the query templates and the query tables. It unpacks beside the release, as `queries/`, and is the part that changes between dataloads. |
+| `{graph}_neo4j.tar.xz` | each graph's Neo4j store on its own |
+| `BUILD` | which build each graph is of |
+| `linking/`, `query_tables/`, `query_store/` | what an update of the queries needs: the files linking reads, the query tables as they were loaded, and the results of every query that has been run |
+| `query_results/` | the tables people download (gzipped CSV and Parquet) |
+
+To run the stack, unpack `release.tar.xz` and `queries.tar.xz` in the same place and start `grebi_dev.sh` from the `release` directory. The stack loads the query tables into its database when it first starts, and the API waits for that. Later starts find the directory as they loaded it and do nothing; unpack a newer `queries.tar.xz` in its place and the next start loads what is new or changed in it and drops what is gone.
+
+`dataload/scripts/ebi_datarelease_to_ftp.sh` publishes `out/` as a dated folder. A file that has not changed since the folder before is a hard link to it, so after an update of the queries only `queries.tar.xz` and the changed download tables take new space. `latest` holds the files of the newest folder, linked in the same way.
+
+#### The identity of a build
+
+The results of a query name nodes by node id, and node ids belong to the graph they were assigned in, so query results must only meet the graph they were run on. Each graph a dataload builds therefore has an identity: an id, a name made from it for people to say (`brave_lovelace`), the Nextflow session that made it and when. It is in the graph's metadata (`build`, also served by the API), in a `BUILD` file in its Neo4j store, in the metadata of every query run on it and in the `BUILD` file of the release.
+
+The id is the hash of the Nextflow task that made the graph's Neo4j store, which is what Nextflow decides by whether to make the store again. A dataload resumed with nothing changed above the store keeps its builds; one that makes a store again, in the same session or a new one, gives that graph a new build, and its queries are run again. The loader refuses query tables of one build for a database of another.
+
+### Updating the queries without a dataload
+
+A new or changed query template does not need a dataload. `dataload/nextflow/queries.nf` compares the templates with what the database holds and brings the database up to date:
+
+1. **Plan.** Each materialised query has a hash over what decides its rows and how they are stored and served: the Cypher its template derives to, its columns, its serving directives, the version of the runner and the build. The database records the hash of each table it holds (the `graph_queries` table, one row per query), so the plan is a comparison: a query is new, changed, unchanged or removed. With `--dry_run true` the plan is printed and nothing else happens.
+2. **Run** the new and changed queries on the Neo4j store of the build the database is of. One unpacked store is kept for each graph (`--neo_stores`); the first update unpacks it from the build's archive, and an update after the next dataload replaces it. Results go to the results store (`out/query_store`) one query at a time, so a query that fails costs only itself, and a query already there is not run again: Neo4j is started only for what the store lacks. The dataload runs its queries the same way, so a dataload resumed after a failure, or after an update, runs only what is missing.
+3. **Link** the results, make the download tables and the PostgreSQL table files: the same steps as in the dataload.
+4. **Load.** Each table and its indexes are built under temporary names and then, in one transaction, take the place of the old table, with the query's row of `graph_queries`. The old table serves until that commits. Tables of removed queries are dropped. The node, edge and blob tables are not touched.
+5. **Serve.** The templates are copied to where the API reads them (`--templates_dest`). The API reads `graph_queries` every `GREBI_GRAPH_QUERIES_POLL_SECONDS` (default 30; `0` disables) and the templates every few seconds, so the new tables are served without a restart.
+6. **Check** each loaded query: its table has the rows the query returned and, with `--api_url`, each example of its template returns rows through the API.
+7. **Pack** `queries.tar.xz` again from the new tables and the ones that did not change, so that a stack started on it loads what the database now holds.
+
+Locally, on the build `dataload_local.sh` left in `out/`:
+
+```bash
+# a stack (an unpacked release) that has been started once; stop it first
+GREBI_SUBGRAPHS=dismech GREBI_STACK=/path/to/release dataload/scripts/update_queries_local.sh --dry_run true
+GREBI_SUBGRAPHS=dismech GREBI_STACK=/path/to/release dataload/scripts/update_queries_local.sh
+```
+
+With `GREBI_STACK` the update starts the stack's PostgreSQL itself, runs Neo4j on the stack's own store and puts the templates where its API reads them. The stack must have loaded its `queries/` (it does when it first starts) and be stopped: its PostgreSQL holds a lock on the data directory while it runs, and the update is refused rather than start a second server there. Without `GREBI_STACK` the database is the server the `PG*` variables point at, which can be serving while it is updated. `--only_queries a,b` keeps an update to the queries named.
+
+On the EBI cluster, `dataload/scripts/update_queries_codon.sh` does the same against the external PostgreSQL of an environment. It takes the connection as `dataload_codon_external_pg.sh` does, and `GREBI_NEO_STORES` (where that environment's unpacked stores are kept), `GREBI_API_URL` and `GREBI_TEMPLATES_DEST`.
+
+The update works in the `out/` directory of the build the database is of: it reads the Neo4j archives (or an unpacked store), `linking/`, `query_tables/` and `query_store/` there, and leaves the new `queries.tar.xz` and download tables there. `out/BUILD` says which build that is, and the plan refuses an `out/` of another build. A dataload takes `out/BUILD` away when it starts and writes it again as its last step, so an update is also refused while a dataload is replacing the files it would read. A database loaded before builds had an identity, the store it was made with and its `out/` can be given one with `dataload/scripts/stamp_build.py`.
+
+What an update does not do: anything that changes the graph. A new datasource, a merge rule or a prefix is still a dataload.
 
 ### Kubernetes with managed PostgreSQL
 
@@ -593,6 +644,8 @@ Then either name your Helm release `grebi`, or set `postgres.secret.name` to the
 ### Query templates
 
 The backend reads query templates from the directory in `GREBI_QUERY_TEMPLATES_PATH` (default `query_templates`; the Helm chart points it at `/data_import/query_templates` on the release volume). They are read from disk, not baked into the image, so they can be edited in place: the backend re-scans the directory every `GREBI_QUERY_TEMPLATES_POLL_SECONDS` (default 5; `0` disables) and reloads when any file changes. No restart is needed.
+
+A template is served from its materialised table, which the dataload or an [update of the queries](#updating-the-queries-without-a-dataload) builds. Editing a template in place changes what people read of it (its title, description, examples) at once; a change to what it returns reaches the site when its table has been built again.
 
 Templates are loaded one file at a time. A file that does not parse — malformed YAML, a key this version of the backend does not know, a duplicate template id — is skipped with an error in the log, and the rest keep serving. If a whole reload fails (for example the directory is briefly unreadable), the previously loaded templates stay in place.
 

@@ -8,13 +8,13 @@ process make_download_tables {
     cpus "4"
 
     input:
-    tuple val(subgraph), path(results_jsonl), path(metadata_json)
+    tuple val(subgraph), val(query_id), path(results_jsonl), path(metadata_json)
     val(out_dir)
 
     publishDir "${out_dir}", overwrite: true
 
     output:
-    tuple val(subgraph), path("query_results/${subgraph}/${results_jsonl.simpleName}.csv.gz"), path("query_results/${subgraph}/${results_jsonl.simpleName}.parquet")
+    tuple val(subgraph), val(query_id), path("query_results/${subgraph}/${query_id}.csv.gz"), path("query_results/${subgraph}/${query_id}.parquet")
 
     script:
     """
@@ -24,7 +24,7 @@ process make_download_tables {
     cat ${results_jsonl} | \
     grebi_make_download_tables \
           --in-metadata-json ${metadata_json} \
-          --out-parquet-path query_results/${subgraph}/${results_jsonl.simpleName}.parquet \
-    | pigz --best > query_results/${subgraph}/${results_jsonl.simpleName}.csv.gz
+          --out-parquet-path query_results/${subgraph}/${query_id}.parquet \
+    | pigz --best > query_results/${subgraph}/${query_id}.csv.gz
     """
 }

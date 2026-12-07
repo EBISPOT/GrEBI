@@ -64,6 +64,8 @@ SUBGRAPHS=(
     # ingested as provenance-carrying edges from study records (and the
     # publications GWAS studies cite) to ontology terms. Regenerate expected
     # output as for test_gwas above.
+    # run_e2e.sh goes on, for this subgraph, to the tests of updating queries
+    # without a dataload (run_queries_e2e.sh), on the build it has made.
     test_ai_anno
 )
 

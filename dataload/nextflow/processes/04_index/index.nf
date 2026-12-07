@@ -3,6 +3,12 @@ process index {
     memory "4 GB" 
     time "8h"
 
+    // Linking the results of a query needs the entity metadata (and the
+    // groups of build_equiv_groups). They are published with the build so
+    // that queries can be run and linked between dataloads (queries.nf),
+    // when the task directories are long gone.
+    publishDir "${params.out}/linking/${subgraph}", overwrite: true, mode: params.kept_publish_mode, pattern: "entity_metadata.jsonl"
+
     input:
     tuple val(subgraph), val(merged_filenames), val(subgraph_config_json_path)
 

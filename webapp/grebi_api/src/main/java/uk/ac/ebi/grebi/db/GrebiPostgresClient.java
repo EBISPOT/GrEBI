@@ -221,6 +221,72 @@ public class GrebiPostgresClient {
     }
 
     /**
+     * The build each graph is of, from the columns beside its metadata: the
+     * id that is its identity, a name, the Nextflow session that made it and
+     * when. A graph loaded before builds had an identity has none, and a
+     * database from then has no such columns.
+     */
+    public Map<String, com.google.gson.JsonObject> getGraphBuilds() {
+        Map<String, com.google.gson.JsonObject> result = new LinkedHashMap<>();
+        try (Connection conn = getConnection();
+             java.sql.Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery(
+                     "SELECT graph, build_id, build_name, build_session, build_created FROM graph_metadata")) {
+            while (rs.next()) {
+                String id = rs.getString("build_id");
+                if (id == null || id.isBlank()) {
+                    continue;
+                }
+                var build = new com.google.gson.JsonObject();
+                build.addProperty("id", id);
+                build.addProperty("name", rs.getString("build_name"));
+                for (String field : List.of("session", "created")) {
+                    String value = rs.getString("build_" + field);
+                    if (value != null && !value.isBlank()) {
+                        build.addProperty(field.equals("session") ? "session_id" : field, value);
+                    }
+                }
+                result.put(rs.getString("graph"), build);
+            }
+        } catch (SQLException e) {
+            if (!"42703".equals(e.getSQLState())) {   // undefined_column: loaded before builds had an identity
+                logger.error("Failed to load the graphs' builds from PostgreSQL", e);
+                throw new RuntimeException(e);
+            }
+        }
+        return result;
+    }
+
+    /**
+     * The rows of graph_queries: per graph, the entry of each materialised
+     * query in query id order (byte order, the order the dataload runs them
+     * in), with the `kind` and `query_hash` of its row.
+     * Null when the database has no such table: it was loaded before queries
+     * had rows, and has them in its metadata documents.
+     */
+    public Map<String, List<com.google.gson.JsonObject>> getGraphQueries() {
+        Map<String, List<com.google.gson.JsonObject>> result = new LinkedHashMap<>();
+        try (Connection conn = getConnection();
+             java.sql.Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery(
+                     "SELECT graph, kind, query_hash, entry FROM graph_queries ORDER BY graph, query_id COLLATE \"C\"")) {
+            while (rs.next()) {
+                var entry = JsonParser.parseString(rs.getString("entry")).getAsJsonObject();
+                entry.addProperty("kind", rs.getString("kind"));
+                entry.addProperty("query_hash", rs.getString("query_hash"));
+                result.computeIfAbsent(rs.getString("graph"), g -> new ArrayList<>()).add(entry);
+            }
+        } catch (SQLException e) {
+            if ("42P01".equals(e.getSQLState())) {   // undefined_table
+                return null;
+            }
+            logger.error("Failed to load graph_queries from PostgreSQL", e);
+            throw new RuntimeException(e);
+        }
+        return result;
+    }
+
+    /**
      * List all edge tables (tables named edges_*).
      */
     public Set<String> listEdgeTables() {

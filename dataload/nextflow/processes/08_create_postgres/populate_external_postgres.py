@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """
-Populate an existing (managed) external PostgreSQL database with grebi data.
+Populate an existing (managed) external PostgreSQL database with the base of
+a build: its graph tables, the graph metadata and the prefix map. The query
+tables are loaded afterwards (load_postgres.py queries), and do not make this
+run again when a query changes.
 
 Uses COPY ... WITH (FORMAT binary, FREEZE) by running CREATE TABLE and all
 COPY commands for each table in a single transaction.  FREEZE marks rows as
@@ -17,7 +20,7 @@ from pathlib import Path
 # Allow importing load_postgres from the same directory
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from load_postgres import load_all, run_psql
+from load_postgres import load_base, run_psql
 
 
 def main():
@@ -48,7 +51,7 @@ def main():
         sys.exit(f"ERROR: Cannot connect to PostgreSQL: {e}")
     print("Connection OK.", flush=True)
 
-    load_all(
+    load_base(
         drop_existing=True,
         parallel_workers=args.parallel_workers,
         maintenance_work_mem=args.maintenance_work_mem,

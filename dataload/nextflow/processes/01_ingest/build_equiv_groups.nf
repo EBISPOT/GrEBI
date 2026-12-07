@@ -9,6 +9,9 @@ process build_equiv_groups {
     memory '4 GB'
     time '23h'
 
+    // published with the build for the linking of queries between dataloads (see index.nf)
+    publishDir "${params.out}/linking/${subgraph}", overwrite: true, mode: params.kept_publish_mode
+
     input:
     tuple val(subgraph), path(identifiers_tsv), val(additional_equivalence_groups)
 

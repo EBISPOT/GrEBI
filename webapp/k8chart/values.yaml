@@ -2,16 +2,19 @@
 imageTag: dev
 
 # cypher-service (embedded Neo4j). The API serves everything from PostgreSQL
-# (postgres.secret below) and does not need it: what it adds is running a query
-# template that has no materialised table yet, which is how a new template is
-# tried out before a dataload has built it. Set enabled to false to deploy
-# without Neo4j; nothing below, down to importNfs, is used then.
+# (postgres.secret below) and does not need it. A query template gets its table
+# from the dataload or, between dataloads, from an update of the queries
+# (dataload/nextflow/queries.nf), which runs on a Neo4j store of its own; a
+# template without a table says that it has not been built. What this service
+# adds is running such a template live, for local development and the end to
+# end tests: it is off unless enabled here, and nothing below, down to
+# importNfs, is used when it is off.
 #
 # Memory sizing: the defaults suit dev's 64Gi worker; override smaller for prod's
 # ~31Gi worker. Total memory ~= heap + pageCacheMB + JVM overhead, and must fit
 # under `memory`.
 cypher:
-  enabled: true
+  enabled: false
   memory: "38Gi"
   heap: "8g"
   pageCacheMB: "26000"

@@ -1,192 +1,301 @@
 #!/usr/bin/env python3
+"""
+Runs the materialised queries of a subgraph against its Neo4j store and keeps
+each result in the results store (grebi_queries) as it finishes.
 
-import os
-from pathlib import Path
+    run_queries.dockerpy <templates_dir> --store <dir> --build <build.json>
+                         [--only id,id,...] [--out query_results]
+                         [--missing | --manifest-only]
+
+    GREBI_SUBGRAPH   the subgraph
+    NEO4J_HOME       the subgraph's Neo4j store; it carries a BUILD file
+    NEO_MEM          the JVM heap for Neo4j
+
+The store is what says a query has been run: a query whose hash is in it is
+not run again, whatever became of the task that ran it. So the pipeline asks
+in three steps, and only the second needs Neo4j:
+
+    --missing        print the ids, of those asked for, that the store lacks
+                     (comma-separated, on one line), and stop
+    (neither)        run what the store lacks of those asked for
+    --manifest-only  write the manifest of those asked for from the store; it
+                     is an error if one of them is not there
+
+When queries are run, Neo4j is started on a copy of the store unless
+GREBI_NEO4J_IN_PLACE=true says the store is this run's to change. A query
+that fails (an error from Neo4j, no rows, more rows than its budget) costs
+that query alone: the others are run and kept, and every failure is reported
+at the end, when the run exits non-zero.
+
+Writes, in --out:
+    manifest.json   the queries asked for, each with where its results and
+                    metadata are in the store
+    queries.json    the metadata of every materialised query of the subgraph
+                    that the store holds, which is the list a release publishes
+"""
+
+import argparse
 import json
-from datetime import datetime
+import os
+import subprocess
 import sys
+from datetime import datetime
 
-# grebi_materialise lives next to this script; make sure it's importable
-# regardless of the working directory the pipeline runs us from.
+# grebi_materialise and grebi_queries live next to this script; make sure they
+# are importable regardless of the working directory the pipeline runs us from.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts"))
 import grebi_materialise as gm
+import grebi_queries as gq
+import build_id
 
-neo_mem = os.environ['NEO_MEM']
-os.environ['JAVA_OPTS'] = f"--add-modules jdk.incubator.vector -Xms{neo_mem} -Xmx{neo_mem}"
 
-# Lift the per-transaction memory caps, as 06_create_neo_db/neo4j_import.sh
-# already does for the import. Neo4j defaults dbms.memory.transaction.total.max
-# to 70% of heap, so a 500g heap caps transactions at 350 GiB — and a materialise
-# query over the full graph blows through that: gwas_by_location died with
-# "allocation of an extra 2.0 MiB would use more than the limit 350.0 GiB" after
-# streaming 72.7 GB of results. The RETURN DISTINCT is what costs the memory: the
-# distinct set is held server-side for the life of the query.
-#
-# 0 = unlimited, bounded in practice by the heap itself. These queries are the
-# only thing running against this throwaway Neo4j, so there is nothing else to
-# protect it from.
-os.environ['NEO4J_dbms_memory_transaction_total_max'] = '0'
-os.environ['NEO4J_dbms_memory_transaction_max'] = '0'
+def start_neo4j(neo4j_home):
+    neo_mem = os.environ['NEO_MEM']
+    os.environ['NEO4J_HOME'] = neo4j_home
+    os.environ['JAVA_OPTS'] = f"--add-modules jdk.incubator.vector -Xms{neo_mem} -Xmx{neo_mem}"
 
-ret = os.system("neo4j start --verbose")
-if ret != 0:
-    print("Neo4j did not start correctly. Exiting.")
-    sys.exit(1)
+    # Lift the per-transaction memory caps, as 06_create_neo_db/neo4j_import.sh
+    # already does for the import. Neo4j defaults dbms.memory.transaction.total.max
+    # to 70% of heap, so a 500g heap caps transactions at 350 GiB — and a materialise
+    # query over the full graph blows through that: gwas_by_location died with
+    # "allocation of an extra 2.0 MiB would use more than the limit 350.0 GiB" after
+    # streaming 72.7 GB of results. The RETURN DISTINCT is what costs the memory: the
+    # distinct set is held server-side for the life of the query.
+    #
+    # 0 = unlimited, bounded in practice by the heap itself. These queries are the
+    # only thing running against this throwaway Neo4j, so there is nothing else to
+    # protect it from.
+    os.environ['NEO4J_dbms_memory_transaction_total_max'] = '0'
+    os.environ['NEO4J_dbms_memory_transaction_max'] = '0'
 
-os.system("sleep 20")
+    ret = os.system("neo4j start --verbose")
+    if ret != 0:
+        print("Neo4j did not start correctly. Exiting.")
+        sys.exit(1)
+    os.system("sleep 20")
 
-from neo4j import GraphDatabase
-import yaml
+    from neo4j import GraphDatabase
 
-# The official driver, NOT py2neo. py2neo's Graph.run() ends in
-# pull(result, -1), which buffers the whole result set client-side before
-# yielding record one; on gwas_by_disease_location that stalled the client long
-# enough for Neo4j's Bolt outbound-buffer throttle to sever the connection after
-# its 15-minute limit ("Outbound network buffer has failed to flush"). The
-# official driver streams with a bounded fetch size, so memory stays flat
-# regardless of result size.
-driver = GraphDatabase.driver("bolt://localhost:7687", auth=None,
-                              max_connection_lifetime=24 * 3600,
-                              connection_acquisition_timeout=3600)
+    # The official driver, NOT py2neo. py2neo's Graph.run() ends in
+    # pull(result, -1), which buffers the whole result set client-side before
+    # yielding record one; on gwas_by_disease_location that stalled the client long
+    # enough for Neo4j's Bolt outbound-buffer throttle to sever the connection after
+    # its 15-minute limit ("Outbound network buffer has failed to flush"). The
+    # official driver streams with a bounded fetch size, so memory stays flat
+    # regardless of result size.
+    return GraphDatabase.driver("bolt://localhost:7687", auth=None,
+                                max_connection_lifetime=24 * 3600,
+                                connection_acquisition_timeout=3600)
 
-subgraph = os.environ['GREBI_SUBGRAPH']
-templates_dir = sys.argv[1]
 
-# Allow overriding the build-size budget breach behaviour (fail by default).
-budget_override = os.environ.get('GREBI_MATERIALISE_BUDGET_OVERRIDE') == 'true'
+def stop_neo4j():
+    os.system("sleep 20")
+    os.system("neo4j stop")
+    os.system("sleep 20")
 
-metadatas = []
 
-# Walk the query_templates tree recursively (templates live in subdirs like
-# disease/ and gwas/). Skip files starting with '_' (e.g. _topics.yaml).
-template_files = []
-for root, _dirs, files in os.walk(templates_dir):
-    for name in sorted(files):
-        if name.endswith(".yaml") and not name.startswith("_"):
-            template_files.append(os.path.join(root, name))
-template_files.sort(key=lambda p: os.path.basename(p))
-
-# Derive every query before running any: a template that cannot be derived is
-# known in seconds, and all of them at once, rather than hours in when the
-# queries ahead of it in the alphabet have run.
-underivable = []
-for file in template_files:
-    template = yaml.safe_load(open(file))
-    if gm.is_materialised(template) and gm.runs_for_subgraph(template, subgraph):
-        try:
-            gm.query_to_run(template)
-        except Exception as e:
-            underivable.append(f"{Path(file).stem}: {e}")
-if underivable:
-    for line in underivable:
-        print(f"ERROR deriving materialise query for {line}")
-    raise RuntimeError(f"{len(underivable)} query template(s) cannot be materialised: "
-                       + "; ".join(underivable))
-
-for file in template_files:
-    query_id = Path(file).stem
-
-    template = yaml.safe_load(open(file))
-
-    # Every template is precomputed unless it opts out with materialise: false;
-    # those are served on demand via Cypher and skipped here.
-    if not gm.is_materialised(template):
-        continue
-
-    if not gm.runs_for_subgraph(template, subgraph):
-        continue
-
-    try:
-        cypher = gm.query_to_run(template)
-    except Exception as e:
-        print(f"ERROR deriving materialise query for {query_id}: {e}")
-        raise
-
-    start_time = datetime.now()
-    print(f"Running materialised query {query_id} ({gm.serving_metadata(template).get('kind')})")
-    if os.environ.get('GREBI_DEBUG_QUERIES') == 'true':
-        print(cypher)
-
-    n = 0
-    with open(f"./query_results/{query_id}.results.jsonl", "w") as f:
-        # Genuine streaming: session.run() yields records as they arrive, bounded
-        # by fetch_size, so peak memory is one batch rather than the whole result.
-        with driver.session(fetch_size=10000) as session:
-            for record in session.run(cypher):
-                n = n + 1
-                # record.data() recursively converts nodes/rels/maps to plain
-                # Python. default=str is a safety net for anything json has no
-                # native encoding for (e.g. neo4j temporal/spatial types), which
-                # would otherwise abort the run hours in rather than degrade.
-                json.dump(record.data(), f, skipkeys=True, default=str)
-                f.write("\n")
-
-    end_time = datetime.now()
-
-    # Enforce the build-size budget so a new parameterised template can't silently
-    # 10x the dataload. Standalone queries are hand-authored and were historically
-    # unbudgeted, so only gate them if they opt in with an explicit budget_rows.
-    template_mat = gm._settings(template)
-    apply_budget = (not gm.is_standalone(template)) or (template_mat.get("budget_rows") is not None)
-    budget = gm.budget_rows(template)
+def check_rows(query_id, template, n, budget_override):
+    """Why a result of n rows is not to be kept, or None."""
+    settings = gm._settings(template)
 
     # A parameterised template that materialises nothing is almost always a broken
     # template, not an empty graph — and it fails silently: the budget check below
     # only trips on n > budget, so zero rows sails through and we publish an empty
     # table that serves empty results forever. Templates that are legitimately
     # empty for a graph can opt out with materialise.allow_empty: true.
-    if n == 0 and not gm.is_standalone(template) and not template_mat.get("allow_empty"):
+    if n == 0 and not gm.is_standalone(template) and not settings.get("allow_empty"):
         msg = (f"Materialised query {query_id} produced 0 rows. This usually means the "
                f"template's domain constraint matches nothing in this graph. Set "
                f"materialise.allow_empty: true if that is expected here.")
-        if budget_override:
-            print("WARNING: " + msg + " (continuing: GREBI_MATERIALISE_BUDGET_OVERRIDE=true)")
-        else:
-            raise RuntimeError(msg)
+        if not budget_override:
+            return msg
+        print("WARNING: " + msg + " (continuing: GREBI_MATERIALISE_BUDGET_OVERRIDE=true)")
+
+    # Enforce the build-size budget so a new parameterised template can't silently
+    # 10x the dataload. Standalone queries are hand-authored and were historically
+    # unbudgeted, so only gate them if they opt in with an explicit budget_rows.
+    apply_budget = (not gm.is_standalone(template)) or (settings.get("budget_rows") is not None)
+    budget = gm.budget_rows(template)
     if apply_budget and n > budget:
         msg = (f"Materialised query {query_id} produced {n} rows, exceeding the "
                f"build-size budget of {budget}.")
-        if budget_override:
-            print("WARNING: " + msg + " (continuing: GREBI_MATERIALISE_BUDGET_OVERRIDE=true)")
-        else:
-            raise RuntimeError(msg + " Set GREBI_MATERIALISE_BUDGET_OVERRIDE=true to "
-                               "override, raise materialise.budget_rows, or serve the "
-                               "template live with materialise: false.")
+        if not budget_override:
+            return (msg + " Set GREBI_MATERIALISE_BUDGET_OVERRIDE=true to "
+                    "override, raise materialise.budget_rows, or serve the "
+                    "template live with materialise: false.")
+        print("WARNING: " + msg + " (continuing: GREBI_MATERIALISE_BUDGET_OVERRIDE=true)")
+    return None
 
-    # Assemble the per-query metadata. Keep title/description/uses_datasources at
-    # the top level (the /tables UI + graph_metadata consumers read them there).
-    # `table` + `columns` describe the typed storage table this query's rows go
-    # into — computed once here; the pgcopy writer, loader and API all read them
-    # from this metadata rather than re-deriving.
-    mat = gm._settings(template)
-    query_metadata = {
-        "id": query_id,
-        "subgraph": subgraph,
-        "title": template.get("title"),
-        "description": template.get("description"),
-        "uses_datasources": mat.get("uses_datasources"),
-        "table": gm.table_name(subgraph, query_id),
-        "columns": gm.storage_columns(template),
+
+def run_query(driver, store, subgraph, query_id, template, build, budget_override):
+    """Run one query into the store. Returns an error message, or None when it is kept."""
+    cypher = gm.query_to_run(template)
+    query_hash = gm.query_hash(template, subgraph, query_id, build["id"])
+    staged = gq.staging_dir(store, subgraph, query_id, query_hash)
+
+    start_time = datetime.now()
+    print(f"Running materialised query {query_id} ({gm.serving_metadata(template).get('kind')})", flush=True)
+    if os.environ.get('GREBI_DEBUG_QUERIES') == 'true':
+        print(cypher)
+
+    n = 0
+    try:
+        with open(staged / gq.RESULTS, "w") as f:
+            # Genuine streaming: session.run() yields records as they arrive, bounded
+            # by fetch_size, so peak memory is one batch rather than the whole result.
+            with driver.session(fetch_size=10000) as session:
+                for record in session.run(cypher):
+                    n = n + 1
+                    # record.data() recursively converts nodes/rels/maps to plain
+                    # Python. default=str is a safety net for anything json has no
+                    # native encoding for (e.g. neo4j temporal/spatial types), which
+                    # would otherwise abort the run hours in rather than degrade.
+                    json.dump(record.data(), f, skipkeys=True, default=str)
+                    f.write("\n")
+    except Exception as e:  # noqa: BLE001 - one query's failure must not cost the others
+        return f"Materialised query {query_id} failed after {n} rows: {e}"
+    end_time = datetime.now()
+
+    problem = check_rows(query_id, template, n, budget_override)
+    if problem:
+        return problem
+
+    metadata = gq.query_metadata(template, subgraph, query_id, build, cypher)
+    metadata.update({
         "start_time": start_time.strftime("%Y-%m-%d %H:%M:%S"),
         "end_time": end_time.strftime("%Y-%m-%d %H:%M:%S"),
         "time": (end_time - start_time).total_seconds(),
         "num_results": n,
-    }
-    # Standalone materialised queries keep the browsable-table metadata shape
-    # (including the query body under cypher_query, as the old materialised_queries
-    # concept did).
-    if gm.is_standalone(template):
-        query_metadata["cypher_query"] = cypher
-    query_metadata.update(gm.serving_metadata(template))
+    })
+    gq.commit_to_store(store, subgraph, query_id, query_hash, staged, metadata)
+    print(f"  {query_id}: {n} rows in {metadata['time']:.0f}s, kept as {query_hash}", flush=True)
+    return None
 
-    metadatas.append(query_metadata)
 
-    with open(f"./query_results/{query_id}.json", "w") as f:
-        json.dump(query_metadata, f, skipkeys=True)
+def main():
+    parser = argparse.ArgumentParser(description="Run a subgraph's materialised queries into the results store")
+    parser.add_argument("templates_dir")
+    parser.add_argument("--store", required=True, help="the results store")
+    parser.add_argument("--build", required=True, help="the build.json of the build the Neo4j store is of")
+    parser.add_argument("--only", default="", help="query ids to keep the run to, comma-separated; all without")
+    parser.add_argument("--out", default="query_results")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--missing", action="store_true",
+                      help="print the ids the store lacks of those asked for, and stop")
+    mode.add_argument("--manifest-only", action="store_true",
+                      help="run nothing: write the manifest from the store")
+    args = parser.parse_args()
 
-with open(f"./query_results/queries.json", "w") as f:
-    json.dump(metadatas, f, skipkeys=True)
+    subgraph = os.environ['GREBI_SUBGRAPH']
+    build = build_id.read_build(args.build)
+    # Allow overriding the build-size budget breach behaviour (fail by default).
+    budget_override = os.environ.get('GREBI_MATERIALISE_BUDGET_OVERRIDE') == 'true'
+    # what is said along the way: not on stdout when stdout is the answer
+    say = (lambda *a: print(*a, file=sys.stderr, flush=True)) if args.missing else (lambda *a: print(*a, flush=True))
 
-os.system("sleep 20")
-os.system("neo4j stop")
-os.system("sleep 20")
+    templates = gq.materialised_for(gq.load_templates(args.templates_dir), subgraph)
+
+    # Derive every query before running any: a template that cannot be derived is
+    # known in seconds, and all of them at once, rather than hours in when the
+    # queries ahead of it in the alphabet have run.
+    underivable = gq.derive_all(templates)
+    if underivable:
+        for query_id, error in underivable.items():
+            say(f"ERROR deriving materialise query for {query_id}: {error}")
+        raise RuntimeError(f"{len(underivable)} query template(s) cannot be materialised: "
+                           + "; ".join(f"{q}: {e}" for q, e in underivable.items()))
+
+    # A subset may name queries of other subgraphs (one list serves a run of
+    # several): those are not this run's.
+    only = [q.strip() for q in args.only.split(",") if q.strip()]
+    elsewhere = sorted(set(only) - set(templates))
+    if elsewhere:
+        say(f"{subgraph}: not materialised here, left alone: {', '.join(elsewhere)}")
+    asked = {q: t for q, t in templates.items() if not only or q in only}
+
+    hashes = {q: gm.query_hash(t, subgraph, q, build["id"]) for q, t in templates.items()}
+    to_run = [q for q in asked if not gq.in_store(args.store, subgraph, q, hashes[q])]
+    say(f"{subgraph}: {len(asked)} materialised queries asked for, "
+        f"{len(asked) - len(to_run)} already in the store, {len(to_run)} to run")
+
+    if args.missing:
+        print(",".join(to_run))
+        return
+
+    if args.manifest_only and to_run:
+        sys.exit(f"ERROR: the results store has no results of {', '.join(to_run)} for build "
+                 f"{build_id.describe(build)}: they have not been run")
+
+    failures = {}
+    if to_run:
+        # The store must be of the build the results will say they are of: they
+        # name nodes by that build's ids.
+        source_home = os.environ['NEO4J_HOME']
+        build_file = os.path.join(source_home, "BUILD")
+        if not os.path.exists(build_file):
+            sys.exit(f"ERROR: {source_home} has no BUILD file, so it does not say which build it is of. "
+                     f"A store made before builds had an identity must be stamped first "
+                     f"(dataload/scripts/stamp_build.py).")
+        store_build = build_id.read_build(build_file)
+        if not build_id.same_build(store_build, build):
+            sys.exit(f"ERROR: the Neo4j store is of build {build_id.describe(store_build)}, "
+                     f"the queries are asked for build {build_id.describe(build)}")
+
+        # Results of builds before this one are of a graph that has been made
+        # again since: no query will ever have their hash.
+        forgotten = gq.forget_other_builds(args.store, subgraph, build)
+        if forgotten:
+            say(f"{subgraph}: removed the results of earlier builds from the store: {', '.join(forgotten)}")
+
+        if os.environ.get('GREBI_NEO4J_IN_PLACE') == 'true':
+            neo4j_home = source_home
+        else:
+            # Neo4j writes to its store; the one given is another task's output.
+            neo4j_home = os.path.abspath("neo4j_work")
+            subprocess.run(["cp", "-rL", "--reflink=auto", source_home, neo4j_home], check=True)
+        driver = start_neo4j(neo4j_home)
+        try:
+            for query_id in to_run:
+                error = run_query(driver, args.store, subgraph, query_id, asked[query_id], build, budget_override)
+                if error:
+                    print("ERROR: " + error, flush=True)
+                    failures[query_id] = error
+        finally:
+            driver.close()
+            stop_neo4j()
+
+    os.makedirs(args.out, exist_ok=True)
+    manifest = []
+    for query_id in asked:
+        if query_id in failures:
+            continue
+        d = gq.store_dir(args.store, subgraph, query_id, hashes[query_id])
+        manifest.append({
+            "id": query_id,
+            "subgraph": subgraph,
+            "query_hash": hashes[query_id],
+            "ran": query_id in to_run,
+            "results": str(d / gq.RESULTS),
+            "metadata": str(d / gq.METADATA),
+        })
+    with open(os.path.join(args.out, "manifest.json"), "w") as f:
+        json.dump(manifest, f, indent=2)
+
+    # The list a release publishes: every query of the subgraph the store holds
+    # as the templates now have it, whether this run was asked for it or not.
+    held = [gq.stored_metadata(args.store, subgraph, q, hashes[q])
+            for q in templates if gq.in_store(args.store, subgraph, q, hashes[q])]
+    with open(os.path.join(args.out, "queries.json"), "w") as f:
+        json.dump(held, f, skipkeys=True)
+
+    if failures:
+        print(f"\n{len(failures)} of {len(to_run)} queries failed; the others are in the store "
+              f"and will not be run again:", flush=True)
+        for query_id, error in failures.items():
+            print(f"  {query_id}: {error}", flush=True)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
