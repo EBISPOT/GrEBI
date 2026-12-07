@@ -187,6 +187,22 @@ fi
 grep -q "is in use" "$WORK/refused.log" || fail "the update was not refused for the stack being up: $(tail -5 "$WORK/refused.log")"
 UPDATED=$(sql "select query_id, query_hash from graph_queries order by 1")
 stop_stack
+# A PostgreSQL killed in a container (a restart that does not wait for it)
+# leaves the lock file of its socket in the container, naming its process id,
+# and after the restart that id can be another process's: here it is made to
+# be. The stack's PostgreSQL starts all the same.
+docker run --rm -u "$(id -u):$(id -g)" -v "$STACK:/data" -w /data --entrypoint bash "$IMAGE" -c '
+    getent passwd "$(id -u)" > /dev/null || echo "grebi:x:$(id -u):$(id -g)::/tmp:/bin/bash" >> /etc/passwd
+    sleep 600 &
+    echo $! > /var/run/postgresql/.s.PGSQL.5432.lock
+    echo $! > postgres_data/postmaster.pid
+    bash /opt/start_postgres.sh > /tmp/postgres.log 2>&1 &
+    for _ in $(seq 1 60); do
+        if pg_isready -q -h localhost; then pg_ctl -D postgres_data stop -m fast > /dev/null; exit 0; fi
+        sleep 1
+    done
+    cat /tmp/postgres.log
+    exit 1' || fail "PostgreSQL did not start over the lock files a killed one left"
 
 step "5. A fresh stack on the updated queries.tar.xz"
 mkdir -p "$WORK/fresh"

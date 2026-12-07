@@ -17,11 +17,11 @@ use_database() {
         echo "grebi:x:$(id -u):$(id -g):PostgreSQL:/tmp:/bin/bash" >> /etc/passwd
     fi
     # The directory is this task's while it runs: the stack holds the same
-    # lock while its PostgreSQL does (combined_supervisord.conf). A
+    # lock while its PostgreSQL does (webapp/combined_start_postgres.sh). A
     # postmaster.pid says nothing between containers, so it is the lock that
     # keeps two servers off one directory. The server started below keeps the
     # descriptor, and with it the lock, until it stops.
-    exec 9> "$data.lock"
+    exec 9> "$(dirname "$data")/.$(basename "$data").lock"
     if ! flock -n 9; then
         echo "ERROR: $data is in use: its stack is running, or another update of its queries. Stop it first." >&2
         return 1
