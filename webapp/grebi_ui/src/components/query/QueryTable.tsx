@@ -166,15 +166,10 @@ export default function QueryTable({
             <tr
               key={template.id}
               className={`border-b border-gray-100 hover:bg-gray-100 transition-colors group cursor-pointer ${rowIndex % 2 === 1 ? "bg-gray-50" : ""}`}
-              onClick={() => {
-                const example = template.examples?.[0];
-                if (example) {
-                  const qs = new URLSearchParams(example.params).toString();
-                  navigate(`/graphs/${graph}/queries/${template.id}?${qs}`);
-                } else {
-                  navigate(`/graphs/${graph}/queries/${template.id}`);
-                }
-              }}
+              // The query opens with its inputs empty: opened on its first
+              // example, one answer reads as all the query holds. The
+              // examples are listed on the query's own page.
+              onClick={() => navigate(`/graphs/${graph}/queries/${template.id}`)}
             >
               <td className="py-2 px-3 font-mono text-sm text-gray-600 group-hover:text-blue-600 align-top">
                 {template.id}

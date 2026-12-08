@@ -102,10 +102,11 @@ describe('EbiQueriesHomePage', () => {
     expect(screen.getByText('No queries match the current filters.')).toBeInTheDocument()
   })
 
-  it('clicking a template opens it with its first example filled in', async () => {
+  it('clicking a template opens it with its inputs empty', async () => {
     renderPage()
     fireEvent.click(await screen.findByText('genes_for_disease'))
-    expect(screen.getByTestId('location')).toHaveTextContent('/graphs/g1/queries/genes_for_disease?disease_id=mondo%3A0004979')
+    expect(screen.getByTestId('location')).toHaveTextContent('/graphs/g1/queries/genes_for_disease')
+    expect(screen.getByTestId('location').textContent).not.toContain('?')
   })
 })
 

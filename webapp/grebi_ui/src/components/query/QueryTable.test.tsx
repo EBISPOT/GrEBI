@@ -86,12 +86,11 @@ describe('QueryTable', () => {
     expect(genes.textContent).toContain('List every gene')
   })
 
-  it('clicking a row opens the query with its first example, or bare when there is none', () => {
+  it('clicking a row opens the query with its inputs empty, whether or not it has examples', () => {
     renderTable()
     fireEvent.click(screen.getByText('gwas_studies_by_disease'))
-    expect(screen.getByTestId('location')).toHaveTextContent(
-      '/graphs/g/queries/gwas_studies_by_disease?disease_id=mondo%3A0005083'
-    )
+    expect(screen.getByTestId('location')).toHaveTextContent('/graphs/g/queries/gwas_studies_by_disease')
+    expect(screen.getByTestId('location').textContent).not.toContain('?')
     fireEvent.click(screen.getByText('all_genes'))
     expect(screen.getByTestId('location')).toHaveTextContent('/graphs/g/queries/all_genes')
     expect(screen.getByTestId('location').textContent).not.toContain('?')
