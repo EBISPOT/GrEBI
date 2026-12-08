@@ -28,6 +28,8 @@ public class GrebiPostgresRepo {
     private final GrebiPostgresClient pgClient;
     private final ExecutorService exampleEdgeCountWarmupExecutor;
     private final AtomicLong exampleEdgeCountWarmupGeneration = new AtomicLong();
+    private final ExecutorService wholeTableFacetExecutor;
+    private final AtomicLong wholeTableFacetGeneration = new AtomicLong();
     private volatile Map<ExampleNodeCacheKey, Map<String, Map<String, Map<String, Integer>>>> exampleEdgeCountCache = Map.of();
 
     private record ExampleNodeCacheKey(String graph, String nodeId) {}
@@ -36,6 +38,11 @@ public class GrebiPostgresRepo {
         this.pgClient = new GrebiPostgresClient();
         this.exampleEdgeCountWarmupExecutor = Executors.newSingleThreadExecutor(r -> {
             var thread = new Thread(r, "example-edge-count-prewarm");
+            thread.setDaemon(true);
+            return thread;
+        });
+        this.wholeTableFacetExecutor = Executors.newSingleThreadExecutor(r -> {
+            var thread = new Thread(r, "whole-table-facet-count");
             thread.setDaemon(true);
             return thread;
         });
@@ -167,9 +174,50 @@ public class GrebiPostgresRepo {
         }
     }
 
-    /** The query tables changed: their rows are counted again when next asked for. */
+    /**
+     * Count, in the background, the whole-table breakdown of every facet column
+     * of the given builds, one table at a time: what a query shows before
+     * anything narrows it, which the first visitor would otherwise wait for.
+     * Asked again (the tables changed), the count under way stops at its next
+     * table and the new one starts over.
+     *
+     * @return the count, for a caller that wants to wait for it
+     */
+    public java.util.concurrent.Future<?> countWholeTableFacetsAsync(List<uk.ac.ebi.grebi.db.MaterialisedBuild> builds) {
+        var snapshot = builds == null ? List.<uk.ac.ebi.grebi.db.MaterialisedBuild>of() : List.copyOf(builds);
+        long generation = wholeTableFacetGeneration.incrementAndGet();
+        logger.info("Queueing whole-table facet count #{} of {} tables", generation, snapshot.size());
+        return wholeTableFacetExecutor.submit(() -> countWholeTableFacets(snapshot, generation));
+    }
+
+    private void countWholeTableFacets(List<uk.ac.ebi.grebi.db.MaterialisedBuild> builds, long generation) {
+        long startNanos = System.nanoTime();
+        int counted = 0;
+        for (var build : builds) {
+            if (generation != wholeTableFacetGeneration.get()) {
+                logger.info("Whole-table facet count #{} gives way to a newer one after {} tables", generation, counted);
+                return;
+            }
+            var facetFields = buildFacetFields(build);
+            if (facetFields.isEmpty()) {
+                continue;
+            }
+            try {
+                pgClient.countWholeTableFacets(build, facetFields);
+                counted++;
+            } catch (RuntimeException e) {
+                // one table that cannot be counted does not stop the others; a request for it counts again
+                logger.warn("Whole-table facet count #{}: {} could not be counted", generation, build.table, e);
+            }
+        }
+        logger.info("Whole-table facet count #{} done: {} tables in {} ms", generation, counted, elapsedMillis(startNanos));
+    }
+
+    /** The query tables changed: their rows, and the whole-table breakdowns of
+     *  their facet columns, are counted again when next asked for. */
     public void forgetMaterialisedRowCounts() {
         materialisedRowCounts.clear();
+        pgClient.forgetWholeTableFacets();
     }
 
     public Map<String, Map<String, Object>> resolveSingleEdges(String graph, String nodeId,
@@ -473,7 +521,10 @@ public class GrebiPostgresRepo {
 
     /** The closure filters for a request, from the build's recorded per-param
      *  directives (filters_column + closure semantics as materialised, not as
-     *  the currently-deployed YAML says). Defaults still come from the template. */
+     *  the currently-deployed YAML says). Defaults still come from the template.
+     *  A parameter that is not given and has no default narrows nothing: the
+     *  table holds the rows of every value, so leaving one out asks for all of
+     *  them. */
     private List<GrebiPostgresClient.ClosureParam> buildClosureParams(
             QueryTemplate template, uk.ac.ebi.grebi.db.MaterialisedBuild build,
             Map<String, List<String>> params) {
@@ -491,8 +542,7 @@ public class GrebiPostgresRepo {
                 if (tp != null && tp.param_default != null) {
                     values = List.of(tp.param_default);
                 } else {
-                    throw new IllegalArgumentException(
-                            "Parameter " + bp.param_id + " is required but not provided");
+                    continue;
                 }
             }
             String curie = prefixService.reprefix(List.of(values.get(0))).get(0);

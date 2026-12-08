@@ -340,4 +340,182 @@ class MaterialisedClosureServingTest {
         assertEquals(Map.of("X", 2L), res.facets.get("ds"));
         assertEquals(2, res.facets.size(), "numeric and unknown facet columns are ignored");
     }
+
+    private static final List<GrebiPostgresClient.FacetField> Q3_FACETS = List.of(
+            new GrebiPostgresClient.FacetField("cell", GrebiPostgresClient.FacetKind.NODE_NAME),
+            new GrebiPostgresClient.FacetField("trait", GrebiPostgresClient.FacetKind.SCALAR));
+
+    private static final Map<String, Long> EVERY_TRAIT =
+            Map.of("alpha", 1L, "bravo", 1L, "charlie", 1L, "delta", 1L, "xray", 1L);
+
+    private static List<Object> traits(GrebiPostgresClient.MatQueryResult res) {
+        return res.results.stream().map(r -> r.get("trait")).toList();
+    }
+
+    @Test
+    void withNoParameterEveryRowIsServedInStoredOrderWithItsFacets() {
+        assumeTrue(enabled());
+        pg.forgetWholeTableFacets();
+        var res = pg.searchMaterialisedParameterised(GRAPH, q3, List.of(), null, null, Q3_FACETS, null, true, 0, 100);
+        assertEquals(5, res.totalCount);
+        assertEquals(List.of("grp_A", "grp_B", "grp_C", "grp_D", "grp_X"),
+                res.results.stream().map(r -> ((Map<?, ?>) r.get("cell")).get("grebi:nodeId")).toList(),
+                "stored order, payload nodeIds prefix-stripped");
+        assertEquals(Map.of("A", 1L, "B", 1L, "C", 1L, "D", 1L, "X", 1L), res.facets.get("cell"));
+        assertEquals(EVERY_TRAIT, res.facets.get("trait"));
+    }
+
+    @Test
+    void withNoParameterAPageIsSortedAndCountedOverTheWholeTable() {
+        assumeTrue(enabled());
+        // trait descending: xray, delta, charlie, bravo, alpha
+        var res = pg.searchMaterialisedParameterised(GRAPH, q3, List.of(), null, null, List.of(), "trait", false, 1, 2);
+        assertEquals(5, res.totalCount);
+        assertEquals(List.of("delta", "charlie"), traits(res));
+
+        var ascending = pg.searchMaterialisedParameterised(GRAPH, q3, List.of(), null, null, List.of(), "trait", true, 0, 2);
+        assertEquals(List.of("alpha", "bravo"), traits(ascending));
+
+        var pastTheEnd = pg.searchMaterialisedParameterised(GRAPH, q3, List.of(), null, null, List.of(), "trait", true, 10, 2);
+        assertEquals(List.of(), pastTheEnd.results);
+        assertEquals(5, pastTheEnd.totalCount, "the count does not depend on the page");
+    }
+
+    @Test
+    void aSelectionLeavesItsOwnBreakdownWholeAndNarrowsTheOthers() {
+        assumeTrue(enabled());
+        pg.forgetWholeTableFacets();
+        var res = pg.searchMaterialisedParameterised(GRAPH, q3, List.of(), null,
+                Map.of("trait", List.of("alpha")), Q3_FACETS, null, true, 0, 100);
+        assertEquals(1, res.totalCount);
+        assertEquals(EVERY_TRAIT, res.facets.get("trait"), "the values that could still be added");
+        assertEquals(Map.of("A", 1L), res.facets.get("cell"));
+    }
+
+    @Test
+    void aWholeTableBreakdownIsKeptUntilTheTablesChange() throws Exception {
+        assumeTrue(enabled());
+        pg.forgetWholeTableFacets();
+        var first = pg.searchMaterialisedParameterised(GRAPH, q3, List.of(), null, null, Q3_FACETS, null, true, 0, 100);
+        assertEquals(EVERY_TRAIT, first.facets.get("trait"));
+
+        try (Connection conn = pg.getConnection(); Statement st = conn.createStatement()) {
+            st.execute("INSERT INTO \"" + Q3_TABLE + "\" VALUES (6, 'grp_X', 'X', 'yankee', convert_to('{\"trait\":\"yankee\"}','UTF8'))");
+            try {
+                var kept = pg.searchMaterialisedParameterised(GRAPH, q3, List.of(), null, null, Q3_FACETS, null, true, 0, 100);
+                assertEquals(6, kept.totalCount, "the rows are counted each time");
+                assertEquals(EVERY_TRAIT, kept.facets.get("trait"), "the breakdown is the one counted before");
+
+                // a narrowed breakdown is never the kept one
+                var narrowed = pg.searchMaterialisedParameterised(GRAPH, q3,
+                        List.of(new ClosureParam("cell", "exact", "ex:X")), null, null, Q3_FACETS, null, true, 0, 100);
+                assertEquals(Map.of("xray", 1L, "yankee", 1L), narrowed.facets.get("trait"));
+
+                pg.forgetWholeTableFacets();
+                var recounted = pg.searchMaterialisedParameterised(GRAPH, q3, List.of(), null, null, Q3_FACETS, null, true, 0, 100);
+                assertEquals(1L, recounted.facets.get("trait").get("yankee"));
+                assertEquals(2L, recounted.facets.get("cell").get("X"));
+            } finally {
+                st.execute("DELETE FROM \"" + Q3_TABLE + "\" WHERE row_number = 6");
+                pg.forgetWholeTableFacets();
+            }
+        }
+    }
+
+    @Test
+    void theRepositoryServesATableWithNoParameterGiven() {
+        assumeTrue(enabled());
+        // The template of q3, as its YAML would give it: one parameter, no default.
+        var template = new uk.ac.ebi.grebi.repo.QueryTemplate();
+        template.id = "q3";
+        var cellId = new uk.ac.ebi.grebi.repo.QueryTemplate.Parameter();
+        cellId.param_id = "cell_id";
+        cellId.param_type = "SourceId";
+        template.params = List.of(cellId);
+        var cell = new uk.ac.ebi.grebi.repo.QueryTemplate.ResultColumn();
+        cell.column_id = "cell";
+        cell.column_type = "GraphNodeId";
+        var trait = new uk.ac.ebi.grebi.repo.QueryTemplate.ResultColumn();
+        trait.column_id = "trait";
+        trait.column_type = "string";
+        template.result_columns = List.of(cell, trait);
+
+        pg.forgetWholeTableFacets();
+        var page = new uk.ac.ebi.grebi.repo.GrebiPostgresRepo().runMaterialisedParameterisedPaginated(
+                GRAPH, template, q3, Map.of(), null, Map.of(), false,
+                org.springframework.data.domain.PageRequest.of(0, 2,
+                        org.springframework.data.domain.Sort.by(org.springframework.data.domain.Sort.Direction.DESC, "trait")));
+        assertEquals(5, page.getTotalElements(), "leaving the parameter out narrows nothing");
+        assertEquals(List.of("xray", "delta"), page.getContent().stream().map(r -> r.get("trait")).toList());
+        assertEquals(EVERY_TRAIT, page.facetFieldToCounts.get("trait"));
+    }
+
+    @Test
+    void wholeTableBreakdownsAreCountedAheadOfTheFirstRequest() throws Exception {
+        assumeTrue(enabled());
+        var repo = new uk.ac.ebi.grebi.repo.GrebiPostgresRepo();
+        var client = repo.getPgClient();
+        // a build that names no table of the database does not stop the count of the others
+        var gone = buildFromJson("{\"id\":\"gone\",\"table\":\"matq_" + GRAPH + "_gone\",\"mode\":\"full\",\"closure_key\":\"nid\","
+                + "\"columns\":[{\"column_id\":\"trait\",\"column_type\":\"string\",\"facet\":true}],\"params\":[]}");
+        repo.countWholeTableFacetsAsync(List.of(gone, q3)).get(60, java.util.concurrent.TimeUnit.SECONDS);
+
+        try (Connection conn = pg.getConnection(); Statement st = conn.createStatement()) {
+            st.execute("INSERT INTO \"" + Q3_TABLE + "\" VALUES (6, 'grp_X', 'X', 'yankee', convert_to('{\"trait\":\"yankee\"}','UTF8'))");
+            try {
+                // the request finds the breakdown already counted: it is the one from before the row was added
+                var res = client.searchMaterialisedParameterised(GRAPH, q3, List.of(), null, null, Q3_FACETS, null, true, 0, 100);
+                assertEquals(6, res.totalCount);
+                assertEquals(EVERY_TRAIT, res.facets.get("trait"));
+                assertEquals(Map.of("A", 1L, "B", 1L, "C", 1L, "D", 1L, "X", 1L), res.facets.get("cell"));
+
+                // the tables changed: what was counted is forgotten, and counted again
+                repo.forgetMaterialisedRowCounts();
+                repo.countWholeTableFacetsAsync(List.of(q3)).get(60, java.util.concurrent.TimeUnit.SECONDS);
+                st.execute("DELETE FROM \"" + Q3_TABLE + "\" WHERE row_number = 6");
+                var again = client.searchMaterialisedParameterised(GRAPH, q3, List.of(), null, null, Q3_FACETS, null, true, 0, 100);
+                assertEquals(1L, again.facets.get("trait").get("yankee"), "counted while the row was there");
+            } finally {
+                st.execute("DELETE FROM \"" + Q3_TABLE + "\" WHERE row_number = 6");
+            }
+        }
+    }
+
+    @Test
+    void facetsAreCountedHoweverManyRowsMatch() throws Exception {
+        assumeTrue(enabled());
+        // More rows than the 200,000 above which a query used to come back without facets.
+        String table = "matq_" + GRAPH + "_many";
+        var many = buildFromJson("{\"id\":\"many\",\"table\":\"" + table + "\",\"mode\":\"full\",\"closure_key\":\"nid\",\"columns\":["
+                + "{\"column_id\":\"cell\",\"column_type\":\"GraphNodeId\",\"facet\":true},"
+                + "{\"column_id\":\"trait\",\"column_type\":\"string\",\"facet\":true}],"
+                + "\"params\":[{\"param_id\":\"cell_id\",\"filters_column\":\"cell\",\"closure\":\"exact\",\"param_type\":\"SourceId\"}]}");
+        var facets = List.of(new GrebiPostgresClient.FacetField("trait", GrebiPostgresClient.FacetKind.SCALAR));
+        var aThirdEach = Map.of("t0", 66670L, "t1", 66670L, "t2", 66670L);
+
+        try (Connection conn = pg.getConnection(); Statement st = conn.createStatement()) {
+            st.execute("DROP TABLE IF EXISTS \"" + table + "\"");
+            st.execute("CREATE TABLE \"" + table + "\" (row_number INT NOT NULL,"
+                    + " cell_nid TEXT, cell_name TEXT, trait TEXT, payload BYTEA NOT NULL)");
+            st.execute("INSERT INTO \"" + table + "\" SELECT i, 'grp_A', 'A', 't' || (i % 3), convert_to('{}','UTF8')"
+                    + " FROM generate_series(1, 200010) AS i");
+            st.execute("CREATE INDEX ON \"" + table + "\" (cell_nid)");
+            st.execute("CREATE INDEX ON \"" + table + "\" (row_number)");
+            try {
+                var narrowed = pg.searchMaterialisedParameterised(GRAPH, many,
+                        List.of(new ClosureParam("cell", "exact", "ex:A")), null, null, facets, null, true, 0, 10);
+                assertEquals(200010, narrowed.totalCount);
+                assertEquals(aThirdEach, narrowed.facets.get("trait"));
+
+                pg.forgetWholeTableFacets();
+                var whole = pg.searchMaterialisedParameterised(GRAPH, many, List.of(), null, null, facets, null, true, 0, 10);
+                assertEquals(200010, whole.totalCount);
+                assertEquals(10, whole.results.size());
+                assertEquals(aThirdEach, whole.facets.get("trait"));
+            } finally {
+                st.execute("DROP TABLE IF EXISTS \"" + table + "\"");
+                pg.forgetWholeTableFacets();
+            }
+        }
+    }
 }

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import QueryInterface from './QueryInterface'
 import { Page } from '../../app/api'
@@ -115,6 +115,30 @@ describe('QueryInterface', () => {
     await waitFor(() => expect(queryCalls()).toHaveLength(2))
     expect(queryCalls()[1][1].get('chrom')).toBe('8')
     expect(queryCalls()[1][1].get('min_score')).toBe('0.5')
+  })
+
+  it('a template answered from its table runs with its inputs empty, and narrows as they are filled in', async () => {
+    renderInterface({ ...textTemplate, materialised: true, params: [textTemplate.params[0]] })
+    expect(screen.getByText('Inputs')).toBeInTheDocument()
+    expect(await screen.findByText('Results')).toBeInTheDocument()
+    await waitFor(() => expect(queryCalls()).toHaveLength(1))
+    expect(queryCalls()[0][1].has('chrom')).toBe(false)
+
+    const input = () => within(screen.getByText('chrom').closest('tr')!).getByRole('textbox')
+    fireEvent.change(input(), { target: { value: '7' } })
+    await waitFor(() => expect(queryCalls().at(-1)![1].get('chrom')).toBe('7'))
+
+    // emptied again, the input is left out again: an empty value would match nothing
+    fireEvent.change(input(), { target: { value: '' } })
+    await waitFor(() => expect(queryCalls().at(-1)![1].has('chrom')).toBe(false))
+  })
+
+  it('a template answered from its table takes the inputs it is given and leaves the rest open', async () => {
+    renderInterface({ ...base, materialised: true,
+      params: [...base.params, { param_id: 'cell_id', param_name: 'Cell type', param_type: 'SourceId' }] }, '?disease_id=mondo:0005083')
+    await waitFor(() => expect(queryCalls().length).toBeGreaterThan(0))
+    await waitFor(() => expect(queryCalls().at(-1)![1].get('disease_id')).toBe('mondo:0005083'))
+    expect(queryCalls().at(-1)![1].has('cell_id')).toBe(false)
   })
 
   it('a template without parameters runs straight away', async () => {

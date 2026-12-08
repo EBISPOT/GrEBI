@@ -70,7 +70,7 @@ A node's details: its names, identifiers and description, with its properties, i
 
 ### `<grebi-query>`
 
-A query template with its parameters. Given every parameter, the widget shows the results alone: the table, with its filters, sorting, paging and CSV download, and the query's title and question above it. Leave a parameter out, or add `inputs="true"`, and the widget shows the inputs form and the template's examples too, so that visitors can ask their own question.
+A query template with its parameters. Given every parameter, the widget shows the results alone: the table, with its filters, sorting, paging and CSV download, and the query's title and question above it. Leave a parameter out, or add `inputs="true"`, and the widget shows the inputs form and the template's examples too, so that visitors can ask their own question; until they do, a parameter left out narrows nothing, and the results are those of every value it can take.
 
 ```html
 <grebi-query graph="dismech" query="disease_to_treatments" disease_id="mondo:0005002"></grebi-query>
@@ -103,7 +103,7 @@ A query's results as a matrix: a row for each value of one result column, a colu
 | `query` | The query template's id, as for `<grebi-query>`. |
 | `rows`, `columns` | The result columns whose values are the rows and the columns of the matrix: columns of the template that hold nodes, text or datasources. Left out, the matrix is the one the template names for itself or, failing that, of its first two such columns. |
 | `cells` | What a cell holds: `count`, the results behind it, which is the default; `distinct:<column>`, the distinct values of a column among them, such as `distinct:study` to count studies where a study has several results; `sum:<column>`, the sum of a numeric column. |
-| *the parameters* | One attribute per parameter of the template, as for `<grebi-query>`. A matrix needs them all. |
+| *the parameters* | One attribute per parameter of the template, as for `<grebi-query>`. One left out narrows nothing, so the matrix is of every result the template has; a template the graph has no table for needs them all. |
 | *a result column* | Narrows the results to those with the value given in that column: `trait="asthma"`. Several values are separated by commas, `trait="asthma,psoriasis"`, and a comma that belongs to a value is written `\,`. A node is given by its name, as the matrix shows it. |
 | `q` | Narrows the results to those containing a text. |
 | `bins` | The colour scale, as the least value of each colour after the first: `bins="3,4"` gives one colour to 1–2, another to 3 and a third to 4 and above. Left out, there are three colours with a third of the values present in each. |

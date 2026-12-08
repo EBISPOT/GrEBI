@@ -41,6 +41,14 @@ class GrebiApiQueryRoutesTest {
     }
 
     @Test
+    void theBuildsOfTheGivenGraphsAreTheirMaterialisedTemplatesAndQueries() {
+        var tables = GrebiApi.materialisedBuilds(app.metadata, java.util.Set.of("g1")).stream().map(b -> b.table).toList();
+        assertTrue(tables.contains("matq_g1_snps_by_trait"), "a template's table: " + tables);
+        assertTrue(tables.contains("matq_g1_all_studies"), "a standalone query's table: " + tables);
+        assertEquals(java.util.List.of(), GrebiApi.materialisedBuilds(app.metadata, java.util.Set.of("no_such_graph")));
+    }
+
+    @Test
     void theListingSaysWhichTemplatesAreMaterialised() {
         var byId = new java.util.HashMap<String, Boolean>();
         for (var t : app.get("/api/v1/graphs/g1/query_templates").json().getAsJsonArray()) {

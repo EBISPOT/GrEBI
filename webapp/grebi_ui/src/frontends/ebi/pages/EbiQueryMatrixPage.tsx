@@ -105,13 +105,19 @@ function TemplateMatrix({ graph, template }: { graph: string; template: QueryTem
   };
 
   const templateParams = template.params || [];
-  const missing = templateParams.filter((p) => (searchParams.get(p.param_id) ?? p.param_default ?? "") === "").map((p) => p.param_id);
+  // A query answered from its table holds the rows of every value, so a
+  // parameter left out narrows nothing; a live query needs them all.
+  const parametersOptional = !!template.materialised;
+  const missing = parametersOptional ? [] : templateParams.filter((p) => (searchParams.get(p.param_id) ?? p.param_default ?? "") === "").map((p) => p.param_id);
   // memoised on the query string: a new object each render would refetch the matrix forever
   const paramValues = useMemo(() => {
     const values: Record<string, string> = {};
     for (const p of templateParams) {
       const value = searchParams.get(p.param_id) ?? p.param_default ?? "";
       if (value === "") {
+        if (parametersOptional) {
+          continue;
+        }
         return undefined;
       }
       values[p.param_id] = value;

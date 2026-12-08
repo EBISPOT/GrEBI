@@ -536,8 +536,10 @@ two things the live Cypher path can't do cheaply over a streamed result:
   `facet: true`, over the closure-filtered rows. The extraction depends on the
   column type: `unnest("<col>")` for a `DatasourceList`, `"<col>_name"` for a
   `GraphNodeId`, the typed column for a `string`.
-  Skipped above `FACET_MAX_ROWS` (too big to `GROUP BY` interactively) and capped at
-  `FACET_MAX_VALUES` per column. Returned in the page's `facetFieldToCounts`.
+  Counted however many rows match, and capped at `FACET_MAX_VALUES` per column.
+  The breakdown of a column over its whole table, which is what a query shows
+  before anything narrows it, is counted once and kept until a load of queries
+  changes the tables. Returned in the page's `facetFieldToCounts`.
 - **Free-text** — an optional `q=` narrows the closure-filtered rows
   (`convert_from(payload,'UTF8') ILIKE %q%`), and is reflected in the facets,
   counts, paging and CSV.

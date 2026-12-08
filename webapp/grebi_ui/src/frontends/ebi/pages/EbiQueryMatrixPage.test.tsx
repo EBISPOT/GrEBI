@@ -193,7 +193,15 @@ describe('EbiQueryMatrixPage', () => {
     expect(screen.getByTestId('location')).toHaveTextContent('rows=exposure&columns=resource&cells=distinct%3Astudy')
   })
 
-  it('asks for the parameters the query string lacks instead of a matrix', async () => {
+  it('pivots the whole table of a template answered from one when the query string gives no parameter', async () => {
+    renderPage('?rows=exposure&columns=resource')
+    await screen.findByRole('link', { name: 'smoking' })
+    expect(lastAsked().has('exposure_id')).toBe(false)
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('asks for the parameters the query string lacks instead of a matrix, when the query runs live', async () => {
+    served = { ...template, materialised: false }
     renderPage('?rows=exposure&columns=resource')
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('The matrix needs a value for exposure_id.')

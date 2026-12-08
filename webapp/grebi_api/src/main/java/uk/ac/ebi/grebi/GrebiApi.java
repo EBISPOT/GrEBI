@@ -133,8 +133,50 @@ public class GrebiApi {
         }
 
         var port = Integer.parseInt(Objects.requireNonNullElse(System.getenv("GREBI_PORT"), "8090"));
-        createApp(cypher, postgres, metadata, postgresGraphs, queryTemplates, embeddingClients)
-            .start("0.0.0.0", port);
+        var app = createApp(cypher, postgres, metadata, postgresGraphs, queryTemplates, embeddingClients);
+
+        // What a query shows before anything narrows it is counted ahead of the
+        // first visitor, now and whenever a load of queries changes the tables.
+        // The listener is added after the application's own, which forgets what
+        // was counted from the old tables.
+        final GrebiPostgresRepo countedIn = postgres;
+        final GrebiMetadataRepo describedBy = metadata;
+        final Set<String> servedGraphs = postgresGraphs;
+        Runnable countWholeTableFacets = () ->
+                countedIn.countWholeTableFacetsAsync(materialisedBuilds(describedBy, servedGraphs));
+        countWholeTableFacets.run();
+        metadata.addChangeListener(countWholeTableFacets);
+
+        app.start("0.0.0.0", port);
+    }
+
+    /** The typed-table build of every materialised template and query of the given graphs. */
+    static List<uk.ac.ebi.grebi.db.MaterialisedBuild> materialisedBuilds(GrebiMetadataRepo metadata, Set<String> graphs) {
+        List<uk.ac.ebi.grebi.db.MaterialisedBuild> builds = new ArrayList<>();
+        for (String graph : graphs) {
+            Map<String, com.google.gson.JsonElement> md;
+            try {
+                md = metadata.getMetadata(graph);
+            } catch (RuntimeException e) {
+                continue;
+            }
+            if (md == null) {
+                continue;
+            }
+            for (String key : List.of("materialised_templates", "materialised_queries")) {
+                var el = md.get(key);
+                if (el == null || !el.isJsonArray()) {
+                    continue;
+                }
+                for (var entry : el.getAsJsonArray()) {
+                    var build = uk.ac.ebi.grebi.db.MaterialisedBuild.fromMetadata(entry);
+                    if (build != null) {
+                        builds.add(build);
+                    }
+                }
+            }
+        }
+        return builds;
     }
 
     /**
@@ -1267,7 +1309,10 @@ public class GrebiApi {
             for (var p : templateParams) {
                 var values = args.params.get(p.param_id);
                 if (values == null || values.isEmpty()) {
-                    if (p.param_default == null) {
+                    // A live run needs every parameter. A materialised table
+                    // holds the rows of every value, so there a parameter left
+                    // out narrows nothing.
+                    if (p.param_default == null && build == null) {
                         throw new IllegalArgumentException("Parameter " + p.param_id + " is required but not provided");
                     }
                     continue;

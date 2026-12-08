@@ -85,8 +85,15 @@ export default function QueryInterface({
 
         const valuesToSend: Record<string, any> = {};
         for (let param of params) {
-          if(paramValues[param.param_id] === undefined) {
-                // incomplete params, don't submit
+          const given = paramValues[param.param_id];
+          if (queryTemplate.materialised && (given === undefined || given === "")) {
+                // A query answered from its table holds the rows of every
+                // value: an input left empty narrows nothing, so the page
+                // opens on all of them, with the facets of all of them.
+                continue;
+          }
+          if(given === undefined) {
+                // a live query needs every input: don't submit until it has them
                 return;
            }
 

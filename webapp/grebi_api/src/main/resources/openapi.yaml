@@ -338,6 +338,10 @@ paths:
         table, and then a query parameter naming one of its result columns selects rows by that
         column's value (repeatable for alternatives) and `q` narrows by free text; other templates
         run live in Neo4j.
+
+        The table holds the rows of every value a parameter can take, so a parameter left out
+        narrows nothing: with none given the answer is every row of the table, with the value
+        counts of its facet columns. A template run live needs every parameter that has no default.
       operationId: runQuery
       parameters:
         - name: disease_id

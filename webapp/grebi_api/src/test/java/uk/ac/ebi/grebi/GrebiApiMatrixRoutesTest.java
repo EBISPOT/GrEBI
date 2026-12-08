@@ -96,6 +96,20 @@ class GrebiApiMatrixRoutesTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void aParameterLeftOutOfATableNarrowsNothing() {
+        when(app.postgres.pivotMaterialisedParameterised(eq("g1"), any(), any(), any(), any(), any(), any())).thenReturn(aMatrix());
+
+        var res = app.get("/api/v1/graphs/g1/query/snps_by_trait_materialised/matrix?rows=trait&columns=snp");
+        assertEquals(200, res.status());
+
+        var params = ArgumentCaptor.forClass(Map.class);
+        verify(app.postgres).pivotMaterialisedParameterised(eq("g1"), argThat(t -> t.id.equals("snps_by_trait_materialised")),
+            any(), params.capture(), any(), any(), any());
+        assertEquals(Map.of(), params.getValue(), "no parameter: the whole table is pivoted");
+    }
+
+    @Test
     void aTemplateWithoutATableIsPivotedOverTheRowsOfALiveRun() {
         when(app.cypher.runQueryFromTemplateLimited(eq("g1"), any(), any(), any(), anyLong())).thenReturn(List.of(
             study("psoriasis", "GCST1", 0.5), study("psoriasis", "GCST2", 0.25), study("asthma", "GCST1", 1.0)));
@@ -215,8 +229,9 @@ class GrebiApiMatrixRoutesTest {
         assertEquals("maxRows must be between 1 and 200", error(materialised + "rows=snp&columns=trait&maxRows=1000"));
         assertEquals("Unknown parameter nope for query template snps_by_trait_materialised; its parameters are: trait_id",
             error(materialised + "rows=snp&columns=trait&nope=1"));
+        // a live run needs every parameter (a table does not: see aParameterLeftOutOfATableNarrowsNothing)
         assertEquals("Parameter trait_id is required but not provided",
-            error("/api/v1/graphs/g1/query/snps_by_trait_materialised/matrix?rows=snp&columns=trait"));
+            error("/api/v1/graphs/g1/query/studies_by_trait/matrix?rows=trait&columns=study"));
         // a parameter has one value, from a table or live
         assertEquals("Parameter trait_id may be given only once", error(materialised + "rows=snp&columns=trait&trait_id=efo:2"));
         assertEquals("Parameter trait_id may be given only once",

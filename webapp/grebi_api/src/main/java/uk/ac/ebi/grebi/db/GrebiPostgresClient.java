@@ -1760,6 +1760,21 @@ public class GrebiPostgresClient {
         String sql() { return sql(null); }
         List<Object> binds() { return binds(null); }
 
+        /** Nothing narrows the table: no parameter was given, no free text, no selection. */
+        boolean wholeTable() {
+            return wholeTableWithout(null);
+        }
+
+        /**
+         * Whether the predicate without the selection on `excludeColumn` keeps
+         * every row: the rows that column's facet counts are then the whole
+         * table, whoever asks.
+         */
+        boolean wholeTableWithout(String excludeColumn) {
+            return !impossible && closureBinds.isEmpty() && "TRUE".equals(closureSql)
+                    && conditions(excludeColumn).isEmpty();
+        }
+
         /** The predicate, leaving out the selection on `excludeColumn` (null: all of it). */
         String sql(String excludeColumn) {
             StringBuilder sb = new StringBuilder(closureSql);
@@ -1849,7 +1864,7 @@ public class GrebiPostgresClient {
                     if (f != null) ff.add(f);
                 }
             }
-            Map<String, Map<String, Long>> facets = computeFacets(conn, build, w, ff, totalCount);
+            Map<String, Map<String, Long>> facets = computeFacets(conn, build, w, ff);
 
             return new MatQueryResult(results, totalCount, facets);
         } catch (SQLException e) {
@@ -1903,10 +1918,41 @@ public class GrebiPostgresClient {
         }
     }
 
-    // Facets are skipped above this many closure-matched rows (too big to GROUP BY
-    // interactively), and each facet returns at most this many values.
-    private static final long FACET_MAX_ROWS = 200_000;
+    // Each facet returns at most this many values. There is no limit on the rows
+    // a facet counts: on the largest table of December 2026 (14.5 million rows)
+    // one column of the whole table takes about 1.5 s, and that answer is the
+    // same for every request, so it is kept (wholeTableFacets).
     private static final int FACET_MAX_VALUES = 50;
+
+    /**
+     * The breakdown of a facet column over its whole table, by table and
+     * column: what a query shows before anything narrows it. Counted on first
+     * use and kept until a load of queries changes the tables
+     * (forgetWholeTableFacets).
+     */
+    private final Map<String, Map<String, Long>> wholeTableFacets = new java.util.concurrent.ConcurrentHashMap<>();
+    // Goes up when the tables change, so that a count begun on the old tables is not kept.
+    private final java.util.concurrent.atomic.AtomicLong wholeTableFacetsOf = new java.util.concurrent.atomic.AtomicLong();
+
+    /** The query tables changed: whole-table breakdowns are counted again when next asked for. */
+    public void forgetWholeTableFacets() {
+        wholeTableFacetsOf.incrementAndGet();
+        wholeTableFacets.clear();
+    }
+
+    /**
+     * Count the whole-table breakdown of each given facet column of a build and
+     * keep it, unless it is kept already: what the first request for the
+     * table with nothing narrowed would otherwise wait for (up to 15 s on the
+     * largest tables of December 2026).
+     */
+    public void countWholeTableFacets(MaterialisedBuild build, List<FacetField> facetFields) {
+        try (Connection conn = getConnection()) {
+            computeFacets(conn, build, new MatqWhere("TRUE", List.of()), facetFields);
+        } catch (SQLException e) {
+            throw new RuntimeException(e);
+        }
+    }
 
     /** One parameter's serving directive: which base column it filters and how. */
     public static class ClosureParam {
@@ -2068,6 +2114,9 @@ public class GrebiPostgresClient {
             if (w.impossible) {
                 return new MatQueryResult(List.of(), 0, Map.of());
             }
+            if (w.wholeTable()) {
+                return wholeTablePage(conn, graph, build, w, facetFields, sortColumn, sortAsc, offset, limit);
+            }
 
             // One scan for count + page. The matching (row_number, sort key) set
             // is computed in a MATERIALIZED CTE, which pins the planner to the
@@ -2119,13 +2168,68 @@ public class GrebiPostgresClient {
             }
 
             Map<String, Map<String, Long>> facets =
-                    computeFacets(conn, build, w, facetFields, totalCount);
+                    computeFacets(conn, build, w, facetFields);
 
             return new MatQueryResult(results, totalCount, facets);
         } catch (SQLException e) {
             logger.error("Materialised parameterised search failed", e);
             throw new RuntimeException(e);
         }
+    }
+
+    /**
+     * A page of a materialised table that nothing narrows. The count is the
+     * highest row number (see countMaterialisedRows) and the page is picked
+     * straight off the table: the one-scan query above would first copy every
+     * row's number and sort key, 7 s on a table of 14.5 million rows against
+     * 1.4 s for this, and nothing at all in stored order. The payloads are
+     * fetched for the page's rows only, by row number.
+     */
+    private MatQueryResult wholeTablePage(Connection conn, String graph, MaterialisedBuild build, MatqWhere w,
+            List<FacetField> facetFields, String sortColumn, boolean sortAsc, int offset, int limit)
+            throws SQLException {
+        DSLContext ctx = DSL.using(conn, SQLDialect.POSTGRES);
+        Table<?> stored = table(name(requireIdent(build.table)));
+        Field<Integer> rowNumber = field(name("row_number"), Integer.class);
+
+        Integer highest = ctx.select(max(rowNumber)).from(stored).fetchSingle().value1();
+        long totalCount = highest == null ? 0 : highest;
+
+        boolean sorted = sortColumn != null && !sortColumn.isBlank();
+        Field<Object> sortKey = sorted ? field(name(physicalColumn(build, sortColumn))) : null;
+        List<org.jooq.OrderField<?>> order = new ArrayList<>();
+        if (sorted) {
+            order.add(sortAsc ? sortKey.asc().nullsLast() : sortKey.desc().nullsLast());
+        }
+        order.add(rowNumber.asc());
+        Table<?> page = (sorted
+                ? ctx.select(rowNumber.as("rn"), sortKey.as("sk"))
+                : ctx.select(rowNumber.as("rn"), rowNumber.as("sk")))
+                .from(stored).orderBy(order).limit(limit).offset(offset).asTable("page");
+
+        Field<Integer> pageRowNumber = field(name("page", "rn"), Integer.class);
+        Field<Object> pageSortKey = field(name("page", "sk"));
+        Table<?> rows = stored.as("t");
+        Field<String> payload = field("convert_from({0}, 'UTF8')", String.class, field(name("t", "payload")));
+
+        List<org.jooq.OrderField<?>> pageOrder = new ArrayList<>();
+        if (sorted) {
+            pageOrder.add(sortAsc ? pageSortKey.asc().nullsLast() : pageSortKey.desc().nullsLast());
+        }
+        pageOrder.add(pageRowNumber.asc());
+
+        List<Map<String, Object>> results = new ArrayList<>();
+        for (var record : ctx.select(payload).from(page)
+                .join(rows).on(field(name("t", "row_number"), Integer.class).eq(pageRowNumber))
+                .orderBy(pageOrder)
+                .fetch()) {
+            Map<String, Object> row = gson.fromJson(record.value1(),
+                    new TypeToken<Map<String, Object>>() {}.getType());
+            stripGraphPrefix(row, graph);
+            results.add(row);
+        }
+
+        return new MatQueryResult(results, totalCount, computeFacets(conn, build, w, facetFields));
     }
 
     /** A column of a matrix axis in SQL: where its values come from, and what identifies and names one. */
@@ -2245,18 +2349,9 @@ public class GrebiPostgresClient {
             }
 
             // The breakdowns of the facet columns over the same filtered rows,
-            // as a query returns them (and skipped, as there, when too many match).
+            // as a query returns them.
             if (facetFields != null && !facetFields.isEmpty()) {
-                long totalCount;
-                try (PreparedStatement ps = conn.prepareStatement(
-                        "SELECT count(*) FROM " + tbl + " WHERE " + w.sql())) {
-                    bind(ps, w.binds());
-                    try (ResultSet rs = ps.executeQuery()) {
-                        rs.next();
-                        totalCount = rs.getLong(1);
-                    }
-                }
-                matrix.facetFieldToCounts = computeFacets(conn, build, w, facetFields, totalCount);
+                matrix.facetFieldToCounts = computeFacets(conn, build, w, facetFields);
             }
             return matrix;
         } catch (SQLException e) {
@@ -2266,16 +2361,24 @@ public class GrebiPostgresClient {
     }
 
     /** Top-N value breakdown per facet column over the filtered rows, each
-     *  computed without that column's own selection (see MatqWhere). Skipped
-     *  above FACET_MAX_ROWS (too big to GROUP BY interactively). */
+     *  computed without that column's own selection (see MatqWhere), however
+     *  many rows match. A column whose rows are the whole table is counted once
+     *  and kept (wholeTableFacets). */
     private Map<String, Map<String, Long>> computeFacets(Connection conn, MaterialisedBuild build,
-            MatqWhere w, List<FacetField> facetFields, long totalCount) throws SQLException {
+            MatqWhere w, List<FacetField> facetFields) throws SQLException {
         Map<String, Map<String, Long>> facets = new LinkedHashMap<>();
-        if (facetFields == null || facetFields.isEmpty() || totalCount > FACET_MAX_ROWS) {
+        if (facetFields == null || facetFields.isEmpty()) {
             return facets;
         }
         String tbl = "\"" + requireIdent(build.table) + "\"";
+        long tablesAsOf = wholeTableFacetsOf.get();
         for (FacetField f : facetFields) {
+            boolean wholeTable = w.wholeTableWithout(f.column);
+            String kept = build.table + "\u0000" + f.column;
+            if (wholeTable && wholeTableFacets.containsKey(kept)) {
+                facets.put(f.column, wholeTableFacets.get(kept));
+                continue;
+            }
             String valueExpr;
             String from = tbl;
             if (f.kind == FacetKind.ARRAY) {
@@ -2298,6 +2401,12 @@ public class GrebiPostgresClient {
                         String fv = rs.getString("fv");
                         if (fv != null) counts.put(fv, rs.getLong("c"));
                     }
+                }
+            }
+            if (wholeTable) {
+                counts = java.util.Collections.unmodifiableMap(counts);
+                if (tablesAsOf == wholeTableFacetsOf.get()) {
+                    wholeTableFacets.put(kept, counts);
                 }
             }
             facets.put(f.column, counts);
