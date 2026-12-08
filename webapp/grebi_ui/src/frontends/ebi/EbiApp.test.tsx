@@ -55,7 +55,8 @@ describe('EbiApp routes', () => {
     ['/graphs/g1/tables/mq1', 'TablesPage'],
     ['/graphs/g1/queries', 'QueriesHomePage'],
     ['/graphs/g1/queries/gwas', 'QueryOrTopicPage'],
-    ['/graphs/g1/queries/q1/matrix', 'QueryMatrixPage'],
+    // the query page again, on its Matrix tab
+    ['/graphs/g1/queries/q1/matrix', 'QueryOrTopicPage'],
     ['/graphs/g1/downloads', 'DownloadsPage'],
     ['/docs', 'DocsPage'],
     ['/docs/queries/nested', 'DocsPage'],

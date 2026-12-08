@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useLocation, useParams } from "react-router-dom";
 import { Box, CircularProgress } from "@mui/material";
 import QueryTopic from "../../../model/QueryTopic";
 import { get } from "../../../app/api";
+import { useEmbedded } from "../../../app/embedded";
 import EbiQueriesHomePage from "./EbiQueriesHomePage";
+import EbiQueryMatrixPage from "./EbiQueryMatrixPage";
 import EbiQueryPage from "./EbiQueryPage";
 
 /**
@@ -31,6 +33,10 @@ function loadTopics(): Promise<QueryTopic[]> {
 }
 
 /**
+ * Also at /graphs/:graph/queries/:queryid/matrix, where the query page opens
+ * on its Matrix tab: one component for both addresses, so that going from one
+ * tab to the other keeps the page as it is.
+ *
  * /graphs/:graph/queries/:queryid serves two kinds of link: a query template
  * (the query page) and a topic (the queries list with that topic ticked, e.g.
  * /queries/gwas). Topic ids and template ids don't overlap, so a segment that
@@ -38,6 +44,8 @@ function loadTopics(): Promise<QueryTopic[]> {
  */
 export default function EbiQueryOrTopicPage() {
   const { queryid } = useParams();
+  const embedded = useEmbedded();
+  const matrixAsked = useLocation().pathname.replace(/\/+$/, "").endsWith("/matrix");
   const [topic, setTopic] = useState<string | null | undefined>(undefined);
 
   useEffect(() => {
@@ -62,5 +70,9 @@ export default function EbiQueryOrTopicPage() {
       </Box>
     );
   }
-  return topic ? <EbiQueriesHomePage initialTopic={topic} /> : <EbiQueryPage />;
+  if (topic) {
+    return <EbiQueriesHomePage initialTopic={topic} />;
+  }
+  // <grebi-matrix> is the matrix alone; on the site the matrix is a tab of the query page
+  return embedded && matrixAsked ? <EbiQueryMatrixPage /> : <EbiQueryPage />;
 }

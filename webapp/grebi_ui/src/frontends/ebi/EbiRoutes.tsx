@@ -8,7 +8,6 @@ import EbiSearchPage from "./pages/EbiSearchPage";
 import EbiTablesPage from "./pages/EbiTablesPage";
 import EbiTablesHomePage from "./pages/EbiTablesHomePage";
 import EbiQueryOrTopicPage from "./pages/EbiQueryOrTopicPage";
-import EbiQueryMatrixPage from "./pages/EbiQueryMatrixPage";
 import EbiQueriesHomePage from "./pages/EbiQueriesHomePage";
 import EbiDatasourcesPage from "./pages/EbiDatasourcesPage";
 import EbiGraphPage from "./pages/EbiGraphPage";
@@ -44,7 +43,7 @@ export default function EbiRoutes({ layout }: { layout: React.ReactElement }) {
 
         <Route path={`/graphs/:graph/queries`} element={<EbiQueriesHomePage />} />
         <Route path={`/graphs/:graph/queries/:queryid`} element={<EbiQueryOrTopicPage />} />
-        <Route path={`/graphs/:graph/queries/:queryid/matrix`} element={<EbiQueryMatrixPage />} />
+        <Route path={`/graphs/:graph/queries/:queryid/matrix`} element={<EbiQueryOrTopicPage />} />
 
         <Route path={`/graphs/:graph/downloads`} element={<EbiDownloadsPage />} />
 

@@ -409,7 +409,7 @@ template with no params and no `materialise.cypher` has nothing to materialise
 and must say `materialise: false`.
 
 `matrix:` is a hint for the matrix view of the template (the pivot of its rows
-over two result columns that `/query/{id}/matrix` serves, the **Matrix** link of
+over two result columns that `/query/{id}/matrix` serves, the **Matrix** tab of
 its query page and `<grebi-matrix>`): the two columns and the cell the view
 opens with when its address or the element names none. They are the `rows`,
 `columns` and `cells` of the endpoint and are held to its rules; a hint that

@@ -1,6 +1,6 @@
 
 
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { QueryTemplate, paramSuggestFilters } from "../../model/QueryTemplate";
 import QueryTopic from "../../model/QueryTopic";
 import {get, getPaginated} from "../../app/api";
@@ -10,6 +10,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import GraphNodeRef from "../../model/GraphNodeRef";
 import InputBadge from "./InputBadge";
 import ResultsTable from "./ResultsTable";
+import TemplateMatrix from "./TemplateMatrix";
 import TabbedSourceView from "./TabbedSourceView";
 import query2code from "./query2code";
 import ErrorMessage from "../ErrorMessage";
@@ -17,18 +18,34 @@ import { axisColumns } from "./matrix";
 import React from "react";
 
 
+export type ResultsView = "table" | "matrix";
+const RESULTS_VIEWS: ResultsView[] = ["table", "matrix"];
+
+function sameValues(a: Record<string, any>, b: Record<string, any>): boolean {
+    const keys = Object.keys(a);
+    return keys.length === Object.keys(b).length && keys.every(k => k in b && String(a[k]) === String(b[k]));
+}
+
 export default function QueryInterface({
     graph,
     queryTemplate,
     sidebar,
     showSource = true,
-    showInputs = true
+    showInputs = true,
+    view = "table",
+    onView
 }:{
     graph:string, queryTemplate:QueryTemplate, sidebar?:React.ReactNode,
     // the tabs of generated code and the Cypher query; a widget leaves them out
     showSource?:boolean,
     // the inputs form; a widget given every parameter shows the results alone
-    showInputs?:boolean
+    showInputs?:boolean,
+    // Which of the two views of the results is shown, and what to do when the
+    // visitor picks the other: with onView the results have a Table tab and a
+    // Matrix tab (the page keeps which in its address); without it they are
+    // the table, with a link to the matrix page.
+    view?:ResultsView,
+    onView?:(view:ResultsView, params:Record<string,any>)=>void
 }) {
 
     // memoised: a fresh [] each render would re-run the query-string effect forever
@@ -43,7 +60,23 @@ export default function QueryInterface({
     let [error, setError] = useState<any>(null);
     let [paramValuesSubmitted, setParamValuesSubmitted] = useState<Record<string, any>|undefined>(undefined);
 
+    // what the query string last said of the inputs
+    const inputsRead = useRef<string|null>(null);
+    // the matrix is made when its tab is first opened, and kept from then on
+    const [matrixOpened, setMatrixOpened] = useState(view === "matrix");
     useEffect(() => {
+        if (view === "matrix") setMatrixOpened(true);
+    }, [view]);
+
+    useEffect(() => {
+
+        // The query string also changes when a tab is picked or the matrix's
+        // axes are: the inputs are then the visitor's, not to be read again.
+        const asked = JSON.stringify(params.map(p => [p.param_id, queryParams.get(p.param_id)]));
+        if (asked === inputsRead.current) {
+            return;
+        }
+        inputsRead.current = asked;
 
         async function setParamsFromQueryString() {
             let initialValues: Record<string, any> = {};
@@ -106,8 +139,14 @@ export default function QueryInterface({
 
         console.log("Submitting values:", valuesToSend);
 
-        setParamValuesSubmitted(valuesToSend);
+        // the same values again are the same query: the views keep what they show and their narrowing
+        setParamValuesSubmitted(prev => prev !== undefined && sameValues(prev, valuesToSend) ? prev : valuesToSend);
     }
+
+ const hasMatrix = axisColumns(queryTemplate.result_columns).length >= 2;
+ // the results have tabs when the page offers them and there is a matrix to show
+ const tabbed = !!onView && hasMatrix;
+ const shown: ResultsView = tabbed ? view : "table";
 
  let cypherSource = (queryTemplate.cypher_match_fragment || "").trim() + "\n" + (queryTemplate.cypher_return_fragment || "").trim();
  let codeSnippets = query2code(queryTemplate, graph, paramValues)
@@ -218,12 +257,28 @@ return (
       <div className="flex items-baseline gap-4">
         <Typography variant="h5" gutterBottom>Results</Typography>
         {/* the same rows pivoted over two of their columns, for a template that has two to pivot over */}
-        {axisColumns(queryTemplate.result_columns).length >= 2 &&
+        {!onView && hasMatrix &&
           <Link className="link-default text-sm" to={`/graphs/${graph}/queries/${queryTemplate.id}/matrix?${new URLSearchParams(paramValuesSubmitted)}`}>
             Matrix
           </Link>}
       </div>
-      <ResultsTable graph={graph} queryId={queryTemplate.id} params={paramValuesSubmitted} resultColumns={queryTemplate.result_columns} materialised={!!queryTemplate.materialised} />
+      {tabbed &&
+        <div role="tablist" aria-label="Results as" className="flex gap-1 border-b border-gray-300 mb-4">
+          {RESULTS_VIEWS.map(v =>
+            <button key={v} type="button" role="tab" id={`results-tab-${v}`} aria-selected={shown === v} aria-controls={`results-${v}`}
+              className={`px-4 py-2 text-sm -mb-px border-b-2 ${shown === v ? "border-blue-600 text-blue-700 font-semibold" : "border-transparent text-gray-600 hover:text-black hover:border-gray-300"}`}
+              onClick={() => shown !== v && onView!(v, paramValuesSubmitted!)}>
+              {v === "table" ? "Table" : "Matrix"}
+            </button>)}
+        </div>}
+      {/* Both views stay as they are while the other is looked at: each keeps its page, its sort and its narrowing. */}
+      <div id="results-table" role={tabbed ? "tabpanel" : undefined} aria-labelledby={tabbed ? "results-tab-table" : undefined} hidden={shown !== "table"}>
+        <ResultsTable graph={graph} queryId={queryTemplate.id} params={paramValuesSubmitted} resultColumns={queryTemplate.result_columns} materialised={!!queryTemplate.materialised} />
+      </div>
+      {tabbed && matrixOpened &&
+        <div id="results-matrix" role="tabpanel" aria-labelledby="results-tab-matrix" hidden={shown !== "matrix"}>
+          <TemplateMatrix graph={graph} template={queryTemplate} given={paramValuesSubmitted} />
+        </div>}
     </Fragment>}
   </Fragment>
 );

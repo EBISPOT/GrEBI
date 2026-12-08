@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react'
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom'
 import EbiQueryPage from './EbiQueryPage'
 import { EmbeddedContext } from '../../../app/embedded'
@@ -37,17 +37,35 @@ function LocationDisplay() {
   return <div data-testid="location">{loc.pathname + loc.search}</div>
 }
 
-function renderPage(search = '', embedded = false) {
+// the page with its location, at both of its addresses, as the app's routes have it
+function QueryPageAndLocation() {
+  return <><EbiQueryPage /><LocationDisplay /></>
+}
+
+function renderPage(search = '', embedded = false, tab = '') {
   return render(
-    <MemoryRouter initialEntries={[`/graphs/g1/queries/q1${search}`]}>
+    <MemoryRouter initialEntries={[`/graphs/g1/queries/q1${tab}${search}`]}>
       <EmbeddedContext.Provider value={embedded}>
         <Routes>
-          <Route path="/graphs/:graph/queries/:queryid" element={<><EbiQueryPage /><LocationDisplay /></>} />
+          <Route path="/graphs/:graph/queries/:queryid" element={<QueryPageAndLocation />} />
+          <Route path="/graphs/:graph/queries/:queryid/matrix" element={<QueryPageAndLocation />} />
         </Routes>
       </EmbeddedContext.Provider>
     </MemoryRouter>
   )
 }
+
+const twoColumns = { ...template, result_columns: [...template.result_columns, { column_id: 'from_datasources', column_type: 'DatasourceList' }] }
+const matrix = {
+  rows: [{ key: 'mondo:1', name: 'breast cancer', total: 3 }],
+  columns: [{ key: 'OpenTargets', name: 'OpenTargets', total: 3 }],
+  cells: [{ row: 0, column: 0, value: 3 }],
+  omitted: { rows: 0, columns: 0 },
+  cells_kind: 'count',
+  facetFieldToCounts: {},
+}
+const tableCalls = () => mockedGetPaginated.mock.calls.filter((c) => String(c[0]).endsWith('/query/q1'))
+const matrixCalls = () => mockedGet.mock.calls.filter((c) => String(c[0]).endsWith('/query/q1/matrix'))
 
 beforeEach(() => {
   served = template
@@ -55,6 +73,7 @@ beforeEach(() => {
   mockedGetPaginated.mockReset()
   mockedGet.mockImplementation(async (path: string) => {
     if (path === 'api/v1/graphs/g1/query_templates/q1') return served
+    if (path === 'api/v1/graphs/g1/query/q1/matrix') return matrix
     if (path === 'api/v1/graphs') return ['g1']
     if (path === 'api/v1/stats') return {}
     throw new Error('unexpected GET ' + path)
@@ -104,16 +123,76 @@ describe('EbiQueryPage', () => {
     expect(screen.getByDisplayValue('BRCA1')).toBeInTheDocument()
   })
 
-  it('links from the results to their matrix when the template has two columns to pivot over', async () => {
-    served = { ...template, result_columns: [...template.result_columns, { column_id: 'from_datasources', column_type: 'DatasourceList' }] }
+  it('shows the results as a Table tab and a Matrix tab when the template has two columns to pivot over', async () => {
+    served = twoColumns
     renderPage('?gene_symbol=BRCA1')
     expect(await screen.findByRole('heading', { name: 'Results' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Table' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'Matrix' })).toHaveAttribute('aria-selected', 'false')
+    expect(screen.queryByRole('link', { name: 'Matrix' })).toBeNull()
+    // the matrix is not asked for until its tab is opened
+    expect(matrixCalls()).toHaveLength(0)
+  })
+
+  it('opens the matrix in its tab, at an address of its own, and keeps the table for the way back', async () => {
+    served = twoColumns
+    renderPage('?gene_symbol=BRCA1')
+    await waitFor(() => expect(tableCalls()).toHaveLength(1))
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Matrix' }))
+    expect(screen.getByTestId('location')).toHaveTextContent('/graphs/g1/queries/q1/matrix?gene_symbol=BRCA1')
+    expect(await screen.findByRole('link', { name: 'breast cancer' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Matrix' })).toHaveAttribute('aria-selected', 'true')
+    expect((matrixCalls()[0][1] as URLSearchParams).get('gene_symbol')).toBe('BRCA1')
+    // the inputs stay above both tabs, and the table is there but out of sight
+    expect(screen.getByDisplayValue('BRCA1')).toBeInTheDocument()
+    expect(document.getElementById('results-table')).not.toBeVisible()
+    expect(document.getElementById('results-matrix')).toBeVisible()
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Table' }))
+    expect(screen.getByTestId('location')).toHaveTextContent('/graphs/g1/queries/q1?gene_symbol=BRCA1')
+    expect(document.getElementById('results-table')).toBeVisible()
+    expect(document.getElementById('results-matrix')).not.toBeVisible()
+    // neither view was asked for again: each is as it was left
+    await act(async () => {})
+    expect(tableCalls()).toHaveLength(1)
+    expect(matrixCalls()).toHaveLength(1)
+  })
+
+  it('opens on the Matrix tab at the matrix address', async () => {
+    served = twoColumns
+    renderPage('?gene_symbol=BRCA1', false, '/matrix')
+    expect(await screen.findByRole('link', { name: 'breast cancer' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Matrix' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByDisplayValue('BRCA1')).toBeInTheDocument()
+  })
+
+  it('carries the inputs as they are now to the other tab, not as the address had them', async () => {
+    served = twoColumns
+    renderPage('?gene_symbol=BRCA1')
+    await waitFor(() => expect(tableCalls()).toHaveLength(1))
+    fireEvent.change(screen.getByDisplayValue('BRCA1'), { target: { value: 'TP53' } })
+    await waitFor(() => expect(tableCalls()).toHaveLength(2))
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Matrix' }))
+    expect(screen.getByTestId('location')).toHaveTextContent('/graphs/g1/queries/q1/matrix?gene_symbol=TP53')
+    await waitFor(() => expect(matrixCalls()).toHaveLength(1))
+    expect((matrixCalls()[0][1] as URLSearchParams).get('gene_symbol')).toBe('TP53')
+    expect(screen.getByDisplayValue('TP53')).toBeInTheDocument()
+  })
+
+  it('in a widget the results are the table, with a link to their matrix', async () => {
+    served = twoColumns
+    renderPage('?gene_symbol=BRCA1', true)
+    expect(await screen.findByRole('heading', { name: 'Results' })).toBeInTheDocument()
+    expect(screen.queryByRole('tab')).toBeNull()
     expect(screen.getByRole('link', { name: 'Matrix' })).toHaveAttribute('href', '/graphs/g1/queries/q1/matrix?gene_symbol=BRCA1')
   })
 
-  it('has no link to a matrix for a template with a single such column', async () => {
+  it('has no tabs for a template with a single column to pivot over', async () => {
     renderPage('?gene_symbol=BRCA1')
     expect(await screen.findByRole('heading', { name: 'Results' })).toBeInTheDocument()
+    expect(screen.queryByRole('tab')).toBeNull()
     expect(screen.queryByRole('link', { name: 'Matrix' })).toBeNull()
   })
 
