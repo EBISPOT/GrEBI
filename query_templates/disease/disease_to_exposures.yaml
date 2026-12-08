@@ -47,6 +47,6 @@ examples:
   - title: chronic obstructive pulmonary disease
     params:
       disease_id: mondo:0005002
-  - title: Parkinson disease
+  - title: multiple sclerosis
     params:
-      disease_id: mondo:0005180
+      disease_id: mondo:0005301
