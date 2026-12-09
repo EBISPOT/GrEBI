@@ -1,0 +1,9 @@
+neostore.propertystore.db: 98 properties in 44 records
+neostore.propertystore.db.arrays: 15 properties, 7 values among them
+    was 0.0 MB: 69 records of 128 bytes held them
+    now 0.0 MB: 50 records of 64 bytes, 2,573 bytes of values
+    in records of other sizes (MB): 16: 0.0, 24: 0.0, 32: 0.0, 48: 0.0, 64: 0.0, 96: 0.0, 128: 0.0, 256: 0.0
+neostore.propertystore.db.strings: 9 properties, 6 values among them
+    was 0.0 MB: 49 records of 128 bytes held them
+    now 0.0 MB: 51 records of 64 bytes, 2,714 bytes of values
+    in records of other sizes (MB): 16: 0.0, 24: 0.0, 32: 0.0, 48: 0.0, 64: 0.0, 96: 0.0, 128: 0.0, 256: 0.0

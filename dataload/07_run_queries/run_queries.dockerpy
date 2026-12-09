@@ -7,9 +7,14 @@ each result in the results store (grebi_queries) as it finishes.
                          [--only id,id,...] [--out query_results]
                          [--missing | --manifest-only]
 
-    GREBI_SUBGRAPH   the subgraph
-    NEO4J_HOME       the subgraph's Neo4j store; it carries a BUILD file
-    NEO_MEM          the JVM heap for Neo4j
+    GREBI_SUBGRAPH          the subgraph
+    NEO4J_HOME              the subgraph's Neo4j store; it carries a BUILD file
+    NEO_MEM                 the JVM heap for Neo4j
+    GREBI_NEO4J_IN_PLACE    true: run Neo4j on the store itself, not on a copy
+    GREBI_NEO4J_WORK_DIR    where the copy is made (a RAM disk, say); without,
+                            in the working directory
+    GREBI_NEO4J_PAGECACHE   Neo4j's page cache (server.memory.pagecache.size);
+                            without, what Neo4j gives itself
 
 The store is what says a query has been run: a query whose hash is in it is
 not run again, whatever became of the task that ran it. So the pipeline asks
@@ -22,7 +27,12 @@ in three steps, and only the second needs Neo4j:
                      is an error if one of them is not there
 
 When queries are run, Neo4j is started on a copy of the store unless
-GREBI_NEO4J_IN_PLACE=true says the store is this run's to change. A query
+GREBI_NEO4J_IN_PLACE=true says the store is this run's to change. The copy is
+removed when the run ends, and its logs are left in neo4j_logs. Neo4j listens
+on a port of its own, found free when it starts, so several runs can share a
+machine: the queries of one graph can be run by several of them at once, each
+on its own copy and each given its share with --only (the store is read-only,
+see 06_create_neo_db/neo4j_import.sh, so the copies stay the same). A query
 that fails (an error from Neo4j, no rows, more rows than its budget) costs
 that query alone: the others are run and kept, and every failure is reported
 at the end, when the run exits non-zero.
@@ -35,10 +45,16 @@ Writes, in --out:
 """
 
 import argparse
+import fcntl
 import json
 import os
+import shutil
+import signal
+import socket
 import subprocess
 import sys
+import tempfile
+import time
 from datetime import datetime
 
 # grebi_materialise and grebi_queries live next to this script; make sure they
@@ -50,9 +66,44 @@ import grebi_queries as gq
 import build_id
 
 
-def start_neo4j(neo4j_home):
+# What a working copy of a store is called, in the directory the copies are made in.
+COPY_PREFIX = "grebi_neo4j_"
+
+
+def free_port():
+    """A port nothing is listening on. Runs that share a machine (and, under
+    Singularity, its network) each need one."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def write_conf(store_conf, conf_dir, settings):
+    """The conf directory of this run's Neo4j: the store's own, with these
+    settings in place of what it has for them. It is not the store's: the
+    store may be another task's output, and it goes out with its conf. Neo4j
+    refuses a conf that has a setting twice."""
+    shutil.rmtree(conf_dir, ignore_errors=True)
+    shutil.copytree(store_conf, conf_dir)
+    path = os.path.join(conf_dir, "neo4j.conf")
+    with open(path) as f:
+        kept = [line for line in f if line.split("=", 1)[0].strip() not in settings]
+    if kept and not kept[-1].endswith("\n"):
+        kept[-1] += "\n"
+    with open(path, "w") as f:
+        f.writelines(kept)
+        f.writelines(f"{name}={value}\n" for name, value in settings.items())
+
+
+def neo4j_is_up():
+    return os.system("neo4j status > /dev/null 2>&1") == 0
+
+
+def start_neo4j(neo4j_home, conf_dir="neo4j_conf", attempts=3):
+    """Start Neo4j on a store and return a driver once it answers."""
     neo_mem = os.environ['NEO_MEM']
     os.environ['NEO4J_HOME'] = neo4j_home
+    os.environ['NEO4J_CONF'] = os.path.abspath(conf_dir)
     os.environ['JAVA_OPTS'] = f"--add-modules jdk.incubator.vector -Xms{neo_mem} -Xmx{neo_mem}"
 
     # Lift the per-transaction memory caps, as 06_create_neo_db/neo4j_import.sh
@@ -69,30 +120,152 @@ def start_neo4j(neo4j_home):
     os.environ['NEO4J_dbms_memory_transaction_total_max'] = '0'
     os.environ['NEO4J_dbms_memory_transaction_max'] = '0'
 
-    ret = os.system("neo4j start --verbose")
-    if ret != 0:
-        print("Neo4j did not start correctly. Exiting.")
-        sys.exit(1)
-    os.system("sleep 20")
-
     from neo4j import GraphDatabase
 
-    # The official driver, NOT py2neo. py2neo's Graph.run() ends in
-    # pull(result, -1), which buffers the whole result set client-side before
-    # yielding record one; on gwas_by_disease_location that stalled the client long
-    # enough for Neo4j's Bolt outbound-buffer throttle to sever the connection after
-    # its 15-minute limit ("Outbound network buffer has failed to flush"). The
-    # official driver streams with a bounded fetch size, so memory stays flat
-    # regardless of result size.
-    return GraphDatabase.driver("bolt://localhost:7687", auth=None,
-                                max_connection_lifetime=24 * 3600,
-                                connection_acquisition_timeout=3600)
+    # How long Neo4j may take to answer once started. A store that was stopped
+    # cleanly opens in seconds; this is for the one that has something to recover.
+    patience = int(os.environ.get('GREBI_NEO4J_START_TIMEOUT', '3600'))
+    for attempt in range(1, attempts + 1):
+        port = free_port()
+        settings = {
+            "server.bolt.listen_address": f"127.0.0.1:{port}",
+            # only Bolt is used, and the HTTP port would be one more to find free
+            "server.http.enabled": "false",
+            "server.https.enabled": "false",
+        }
+        if os.environ.get('GREBI_NEO4J_PAGECACHE'):
+            settings["server.memory.pagecache.size"] = os.environ['GREBI_NEO4J_PAGECACHE']
+        write_conf(os.path.join(neo4j_home, "conf"), os.environ['NEO4J_CONF'], settings)
+
+        if os.system("neo4j start --verbose") != 0:
+            print("Neo4j did not start correctly. Exiting.")
+            sys.exit(1)
+
+        # The official driver, NOT py2neo. py2neo's Graph.run() ends in
+        # pull(result, -1), which buffers the whole result set client-side before
+        # yielding record one; on gwas_by_disease_location that stalled the client long
+        # enough for Neo4j's Bolt outbound-buffer throttle to sever the connection after
+        # its 15-minute limit ("Outbound network buffer has failed to flush"). The
+        # official driver streams with a bounded fetch size, so memory stays flat
+        # regardless of result size.
+        driver = GraphDatabase.driver(f"bolt://127.0.0.1:{port}", auth=None,
+                                      max_connection_lifetime=24 * 3600,
+                                      connection_acquisition_timeout=3600)
+        waited_since = time.time()
+        while True:
+            try:
+                driver.verify_connectivity()
+                print(f"Neo4j is serving {neo4j_home} on port {port}", flush=True)
+                return driver
+            except Exception as e:  # noqa: BLE001 - whatever the driver makes of a server not there yet
+                if not neo4j_is_up():
+                    # It started and went: another process took the port between
+                    # its being found free and Neo4j's asking for it, or the store
+                    # cannot be opened, which the next attempt will say again.
+                    print(f"Neo4j stopped while starting on port {port} (attempt {attempt} of {attempts}): {e}", flush=True)
+                    break
+                if time.time() - waited_since > patience:
+                    driver.close()
+                    os.system(f"tail -n 40 {neo4j_home}/logs/neo4j.log")
+                    print(f"Neo4j has not answered on port {port} in {patience}s: {e}")
+                    sys.exit(1)
+                time.sleep(5)
+        driver.close()
+
+    os.system(f"tail -n 40 {neo4j_home}/logs/neo4j.log")
+    print("Neo4j did not start correctly. Exiting.")
+    sys.exit(1)
 
 
-def stop_neo4j():
-    os.system("sleep 20")
+def stop_neo4j(neo4j_home, discarded=False, hurried=False):
+    """Stop this run's Neo4j, if it is running. A store that is kept is left
+    as Neo4j leaves one it has stopped; of a copy that is about to be removed,
+    by a run that has been told to stop and has not long to do it, the
+    process is all there is to end."""
+    if os.environ.get('NEO4J_HOME') != neo4j_home or not neo4j_is_up():
+        return
+    if discarded and hurried:
+        try:
+            with open(os.path.join(neo4j_home, "run", "neo4j.pid")) as f:
+                os.kill(int(f.read().strip()), signal.SIGKILL)
+            return
+        except (OSError, ValueError):
+            pass
+    if not hurried:
+        os.system("sleep 20")
     os.system("neo4j stop")
-    os.system("sleep 20")
+    if not hurried:
+        os.system("sleep 20")
+
+
+def remove_abandoned_copies(work_dir):
+    """Remove the copies that runs which were killed left in a directory the
+    runs share. A run holds a lock on <copy>.lock for as long as it lives, so
+    a copy whose lock can be taken has no run."""
+    for name in sorted(os.listdir(work_dir)):
+        if not (name.startswith(COPY_PREFIX) and name.endswith(".lock")):
+            continue
+        lock_path = os.path.join(work_dir, name)
+        try:
+            with open(lock_path) as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                copy = lock_path[:-len(".lock")]
+                print(f"Removing {copy}: the run that made it is gone", flush=True)
+                shutil.rmtree(copy, ignore_errors=True)
+                os.remove(lock_path)
+        except OSError:
+            pass    # held by a run that is alive, or gone already
+
+
+class WorkingCopy:
+    """A copy of a Neo4j store for one run, removed when the run ends.
+
+    Neo4j writes beside the database it serves (its logs, its pid, the
+    transaction log it checkpoints into), and the store given is another
+    task's output, or is being read by other runs at the same time.
+    """
+
+    def __init__(self, source_home, subgraph, work_dir=None):
+        self.shared = bool(work_dir)
+        base = os.path.abspath(work_dir or os.getcwd())
+        os.makedirs(base, exist_ok=True)
+        if self.shared:
+            remove_abandoned_copies(base)
+        # The lock is held before it has the name a run that is starting looks
+        # for, and the copy is made after: a lock that can be seen and taken
+        # is always one whose run is gone.
+        fd, unnamed = tempfile.mkstemp(prefix=".lock_", dir=base)
+        self.lock = os.fdopen(fd, "w")
+        try:
+            fcntl.flock(self.lock, fcntl.LOCK_EX)
+        except OSError:
+            pass    # a filesystem without locks: a copy left behind stays until someone removes it
+        self.dir = os.path.join(base, f"{COPY_PREFIX}{subgraph}_{os.path.basename(unnamed)[len('.lock_'):]}")
+        os.rename(unnamed, self.dir + ".lock")
+        os.mkdir(self.dir)
+        self.home = os.path.join(self.dir, "neo4j")
+        started = time.time()
+        try:
+            subprocess.run(["cp", "-rL", "--reflink=auto", source_home, self.home], check=True)
+        except BaseException:
+            # no room for it, or the run was told to stop: nothing is left of it
+            self.remove(keep_logs_in=None)
+            raise
+        print(f"Copied {source_home} to {self.home} in {time.time() - started:.0f}s", flush=True)
+
+    def remove(self, keep_logs_in="neo4j_logs"):
+        if keep_logs_in:
+            try:
+                shutil.rmtree(keep_logs_in, ignore_errors=True)
+                shutil.copytree(os.path.join(self.home, "logs"), keep_logs_in)
+            except OSError as e:
+                print(f"The logs of Neo4j were not kept: {e}", flush=True)
+        shutil.rmtree(self.dir, ignore_errors=True)
+        try:
+            os.remove(self.dir + ".lock")
+        except OSError:
+            pass
+        self.lock.close()
 
 
 def check_rows(query_id, template, n, budget_override):
@@ -248,22 +421,37 @@ def main():
         if forgotten:
             say(f"{subgraph}: removed the results of earlier builds from the store: {', '.join(forgotten)}")
 
-        if os.environ.get('GREBI_NEO4J_IN_PLACE') == 'true':
-            neo4j_home = source_home
-        else:
-            # Neo4j writes to its store; the one given is another task's output.
-            neo4j_home = os.path.abspath("neo4j_work")
-            subprocess.run(["cp", "-rL", "--reflink=auto", source_home, neo4j_home], check=True)
-        driver = start_neo4j(neo4j_home)
+        # A run that is told to stop (a cancelled task, a time limit) stops
+        # Neo4j and removes its copy on the way out, as one that ends does,
+        # in the little time it is given.
+        told_to_stop = []
+
+        def on_sigterm(*_):
+            told_to_stop.append(True)
+            sys.exit(143)
+        signal.signal(signal.SIGTERM, on_sigterm)
+
+        copy = neo4j_home = None
         try:
-            for query_id in to_run:
-                error = run_query(driver, args.store, subgraph, query_id, asked[query_id], build, budget_override)
-                if error:
-                    print("ERROR: " + error, flush=True)
-                    failures[query_id] = error
+            if os.environ.get('GREBI_NEO4J_IN_PLACE') == 'true':
+                neo4j_home = source_home
+            else:
+                copy = WorkingCopy(source_home, subgraph, os.environ.get('GREBI_NEO4J_WORK_DIR'))
+                neo4j_home = copy.home
+            driver = start_neo4j(neo4j_home)
+            try:
+                for query_id in to_run:
+                    error = run_query(driver, args.store, subgraph, query_id, asked[query_id], build, budget_override)
+                    if error:
+                        print("ERROR: " + error, flush=True)
+                        failures[query_id] = error
+            finally:
+                driver.close()
         finally:
-            driver.close()
-            stop_neo4j()
+            if neo4j_home:
+                stop_neo4j(neo4j_home, discarded=copy is not None, hurried=bool(told_to_stop))
+            if copy:
+                copy.remove()
 
     os.makedirs(args.out, exist_ok=True)
     manifest = []

@@ -3,11 +3,13 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import grebi_materialise as gm
 import grebi_queries as gq
@@ -187,6 +189,147 @@ class TestStore(unittest.TestCase):
             self.assertTrue(gq.in_store(store, "g2", "genes", "h3"), "another graph's results are its own business")
             self.assertEqual(gq.forget_other_builds(store, "g1", BUILD), [])
             self.assertEqual(gq.forget_other_builds(store, "no_such_graph", BUILD), [])
+
+    def test_tasks_forgetting_at_once_leave_each_other_be(self):
+        """The tasks a graph's queries are shared out to each forget as they start."""
+        with tempfile.TemporaryDirectory() as store:
+            def keep(query_id, query_hash, build):
+                staged = gq.staging_dir(store, "g1", query_id, query_hash)
+                (staged / gq.RESULTS).write_text("{}\n")
+                gq.commit_to_store(store, "g1", query_id, query_hash, staged, {"id": query_id, "build": build})
+
+            earlier = {"id": "earlier", "name": "calm_turing"}
+            for query_id in ("a", "b", "c"):
+                keep(query_id, "h", earlier)
+            keep("kept", "h", BUILD)
+            root = Path(store) / "g1"
+
+            # Another task is a step ahead throughout: what this one is about to
+            # remove is gone, with the query's directory, and where this one
+            # would remove an empty directory the other has begun a query.
+            remove = shutil.rmtree
+
+            def other_task_first(path, **kwargs):
+                remove(path, **kwargs)
+                query_dir = Path(path).parent
+                if query_dir.name == "a":
+                    query_dir.rmdir()
+                elif query_dir.name == "b":
+                    (query_dir / ".running-h2").mkdir()
+
+            with mock.patch.object(gq.shutil, "rmtree", other_task_first):
+                self.assertEqual(gq.forget_other_builds(store, "g1", BUILD), ["a", "b", "c"])
+            self.assertEqual(sorted(p.name for p in root.iterdir()), ["b", "kept"])
+            self.assertTrue((root / "b" / ".running-h2").is_dir(), "the query the other task began is its own")
+            self.assertTrue(gq.in_store(store, "g1", "kept", "h"))
+
+            # a result that goes between being listed and being read was the other task's to remove
+            keep("d", "h", earlier)
+
+            def gone_before_it_is_read(path, *args, **kwargs):
+                if Path(path).parent.parent.name == "d":
+                    remove(Path(path).parent)
+                return open(path, *args, **kwargs)
+
+            with mock.patch.object(gq, "open", gone_before_it_is_read, create=True):
+                self.assertEqual(gq.forget_other_builds(store, "g1", BUILD), [])
+            self.assertEqual(sorted(p.name for p in root.iterdir()), ["b", "kept"])
+
+
+class TestTheRunnersNeo4j(unittest.TestCase):
+    """What the runner does around its Neo4j: the conf it starts it with, and the copy of the store it runs it on."""
+
+    @classmethod
+    def setUpClass(cls):
+        from importlib.machinery import SourceFileLoader
+        from importlib.util import module_from_spec, spec_from_loader
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "run_queries.dockerpy")
+        loader = SourceFileLoader("run_queries", path)
+        cls.runner = module_from_spec(spec_from_loader("run_queries", loader))
+        loader.exec_module(cls.runner)
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.d = Path(self.dir.name)
+        # a store, as far as these go: its conf, its logs, a file of the database
+        self.store = self.d / "g1_neo4j"
+        (self.store / "conf").mkdir(parents=True)
+        (self.store / "logs").mkdir()
+        (self.store / "data").mkdir()
+        (self.store / "data" / "neostore").write_text("the database")
+        (self.store / "logs" / "neo4j.log").write_text("started\n")
+        (self.store / "conf" / "neo4j.conf").write_text(
+            "# a comment\nserver.http.enabled=true\nserver.https.enabled=false\n"
+            "#server.bolt.listen_address=:7687\nserver.databases.read_only=neo4j")
+        (self.store / "conf" / "server-logs.xml").write_text("<Configuration/>")
+
+    def test_the_conf_is_the_stores_with_the_runs_settings_in_place_of_its_own(self):
+        conf = self.d / "conf"
+        before = (self.store / "conf" / "neo4j.conf").read_text()
+        for port in (17687, 17688):     # written again for each attempt to start
+            self.runner.write_conf(self.store / "conf", conf, {
+                "server.bolt.listen_address": f"127.0.0.1:{port}", "server.http.enabled": "false"})
+        lines = (conf / "neo4j.conf").read_text().splitlines()
+        self.assertEqual(lines, ["# a comment", "server.https.enabled=false", "#server.bolt.listen_address=:7687",
+                                 "server.databases.read_only=neo4j",
+                                 "server.bolt.listen_address=127.0.0.1:17688", "server.http.enabled=false"])
+        # Neo4j refuses a conf with a setting twice
+        names = [line.split("=")[0] for line in lines if not line.startswith("#")]
+        self.assertEqual(len(names), len(set(names)))
+        self.assertTrue((conf / "server-logs.xml").is_file(), "the rest of the conf directory comes with it")
+        self.assertEqual((self.store / "conf" / "neo4j.conf").read_text(), before, "the store's conf is the store's")
+
+    def test_a_port_found_free_can_be_listened_on(self):
+        import socket
+        port = self.runner.free_port()
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", port))
+
+    def test_the_copy_is_made_where_asked_and_removed_with_its_logs_kept(self):
+        work = self.d / "ramdisk"
+        logs = self.d / "neo4j_logs"
+        copy = self.runner.WorkingCopy(str(self.store), "g1", str(work))
+        self.assertEqual(Path(copy.home).parent.parent, work)
+        self.assertEqual((Path(copy.home) / "data" / "neostore").read_text(), "the database")
+        (Path(copy.home) / "logs" / "neo4j.log").write_text("started\nstopped\n")
+        copy.remove(keep_logs_in=str(logs))
+        self.assertEqual(os.listdir(work), [], "nothing is left where the copies are made")
+        self.assertEqual((logs / "neo4j.log").read_text(), "started\nstopped\n")
+        self.assertEqual((self.store / "logs" / "neo4j.log").read_text(), "started\n", "the store itself is as it was")
+
+    def test_copies_are_apart_and_one_whose_run_is_gone_is_removed_by_the_next(self):
+        work = self.d / "ramdisk"
+        first = self.runner.WorkingCopy(str(self.store), "g1", str(work))
+        second = self.runner.WorkingCopy(str(self.store), "g1", str(work))
+        self.assertNotEqual(first.home, second.home)
+        self.assertTrue(os.path.isdir(first.home), "a copy whose run is alive is left alone by a run that starts")
+        # the first run is killed: its lock goes with it, its copy stays
+        first.lock.close()
+        third = self.runner.WorkingCopy(str(self.store), "g1", str(work))
+        self.assertFalse(os.path.exists(first.dir))
+        self.assertFalse(os.path.exists(first.dir + ".lock"))
+        self.assertTrue(os.path.isdir(second.home))
+        for copy in (second, third):
+            copy.remove(keep_logs_in=str(self.d / "neo4j_logs"))
+        self.assertEqual(os.listdir(work), [])
+
+    def test_nothing_is_left_of_a_copy_that_could_not_be_made(self):
+        work = self.d / "ramdisk"
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.runner.WorkingCopy(str(self.d / "no_such_store"), "g1", str(work))
+        self.assertEqual(os.listdir(work), [])
+
+    def test_without_a_place_for_it_the_copy_is_in_the_working_directory(self):
+        here = os.getcwd()
+        os.chdir(self.d)
+        self.addCleanup(os.chdir, here)
+        (self.d / "grebi_neo4j_g1_left.lock").write_text("")       # not a directory copies are swept from
+        copy = self.runner.WorkingCopy(str(self.store), "g1", "")
+        self.assertEqual(Path(copy.home).parent.parent.resolve(), self.d.resolve())
+        self.assertTrue((self.d / "grebi_neo4j_g1_left.lock").exists())
+        copy.remove()
+        self.assertTrue((self.d / "neo4j_logs" / "neo4j.log").is_file())
 
 
 class TestRunnerAndStore(unittest.TestCase):

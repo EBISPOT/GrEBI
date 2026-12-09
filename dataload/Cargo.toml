@@ -32,6 +32,7 @@ members = [
 	"05_link/grebi_link",
 	"06_create_neo_db/grebi_make_neo_csv",
 	"06_create_neo_db/grebi_make_neo_ids_csv",
+	"06_create_neo_db/grebi_optimise_neo",
 	"07_run_queries/grebi_link_results",
 	"07_run_queries/grebi_make_download_tables",
 	"08_create_postgres/grebi_make_postgres_edges",

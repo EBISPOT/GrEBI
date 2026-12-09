@@ -165,23 +165,38 @@ def forget_other_builds(store, subgraph: str, build: dict) -> list:
     build will ever have their hash. (A query that is run replaces its own
     earlier results; this is for the ones whose templates are gone, which
     would otherwise stay for good.) Returns the query ids that lost results.
+
+    The tasks that share out a graph's queries each do this as they start, at
+    the same time: a directory another of them has just removed, or has just
+    begun a query in, is left to it.
     """
     forgotten = []
     root = Path(store) / subgraph
     if not root.is_dir():
         return forgotten
     for query_dir in sorted(p for p in root.iterdir() if p.is_dir()):
-        for result in sorted(p for p in query_dir.iterdir() if p.is_dir() and not p.name.startswith(".running-")):
+        try:
+            results = sorted(p for p in query_dir.iterdir() if p.is_dir() and not p.name.startswith(".running-"))
+        except OSError:
+            continue
+        for result in results:
             try:
                 with open(result / METADATA) as f:
                     of = (json.load(f).get("build") or {}).get("id")
+            except FileNotFoundError:
+                if not result.exists():
+                    continue    # removed by another task since it was listed
+                of = None
             except (OSError, ValueError):
                 of = None
             if of != build["id"]:
                 shutil.rmtree(result, ignore_errors=True)
                 forgotten.append(query_dir.name)
-        if not any(query_dir.iterdir()):
-            query_dir.rmdir()
+        try:
+            if not any(query_dir.iterdir()):
+                query_dir.rmdir()
+        except OSError:
+            pass
     return forgotten
 
 

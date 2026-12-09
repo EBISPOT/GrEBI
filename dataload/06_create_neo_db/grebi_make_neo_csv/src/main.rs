@@ -103,6 +103,14 @@ fn main() -> std::io::Result<()> {
     nodes_writer.write_all("\n".as_bytes()).unwrap();
 
 
+    // edge_id is written bare, without the subgraph that goes before the node
+    // ids. Neo4j keeps a string of up to a few dozen characters in the
+    // property record itself, and a longer one in a record of the string
+    // store. An edge id is 40 hexadecimal characters, which stay in the
+    // property record; with "ebi_monarch_xspecies:" before it, it was 61, and
+    // in the December 2026 build the ids of 1.2 billion edges were the string
+    // store: 155 GB of a 180 GB file (issue 96). Nothing is lost by it: a
+    // store holds one subgraph, and the API takes an edge id either way.
     edges_writer.write_all(":START_ID,:TYPE,:END_ID,edge_id:string,grebi:datasources:string[],grebi:subgraph:string,grebi:fromSourceIds:string[]".as_bytes()).unwrap();
     for prop in &all_edge_props {
         edges_writer.write_all(b",\"").unwrap();
@@ -305,8 +313,7 @@ fn write_edge(edge:SlicedEdge, all_edge_props:&BTreeSet<String>, edges_writer: &
     write_escaped_value(&add_prefix, edges_writer);
     write_escaped_value(edge.to_node_id, edges_writer); // END_ID
     edges_writer.write_all(b"\",\"").unwrap();
-    write_escaped_value(&add_prefix, edges_writer);
-    write_escaped_value(edge.edge_id, edges_writer); // edge_id
+    write_escaped_value(edge.edge_id, edges_writer); // edge_id, bare: see the header
     edges_writer.write_all(b"\",\"").unwrap();
 
     // grebi:datasources

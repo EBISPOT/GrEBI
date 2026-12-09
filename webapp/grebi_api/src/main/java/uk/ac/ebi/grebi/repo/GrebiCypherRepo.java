@@ -125,11 +125,13 @@ public class GrebiCypherRepo {
 		return res;
     }
 
+    /**
+     * An id as PostgreSQL has it, from one as Neo4j has it. Node ids carry
+     * their graph in Neo4j; edge ids did too in stores built before the graph
+     * was left off them (issue 96), and are bare since.
+     */
     private String removeGraphPrefix(String id, String graph) {
-        if(!id.startsWith(graph + ":")) {
-            throw new RuntimeException();
-        }
-        return id.substring(graph.length() + 1);
+        return id.startsWith(graph + ":") ? id.substring(graph.length() + 1) : id;
     }
 
     @SuppressWarnings("unchecked")

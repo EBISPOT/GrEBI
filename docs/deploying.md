@@ -587,6 +587,24 @@ The results of a query name nodes by node id, and node ids belong to the graph t
 
 The id is the hash of the Nextflow task that made the graph's Neo4j store, which is what Nextflow decides by whether to make the store again. A dataload resumed with nothing changed above the store keeps its builds; one that makes a store again, in the same session or a new one, gives that graph a new build, and its queries are run again. The loader refuses query tables of one build for a database of another.
 
+#### The Neo4j store is for reading only
+
+`neo4j-admin import` gives every array, and every string too long for its property record, records of its own in the store, 128 bytes at a time. Every GrEBI property is an array, and most are one short value that many nodes and edges have (a datasource, a type, the id of a source), so most of what the import writes is the same values again and the padding after them. When the store is made (imported, its scores written and its indexes built), `grebi_optimise_neo` (`dataload/06_create_neo_db/grebi_optimise_neo`) writes the array and the string store again with each value once, in records of 64 bytes, and points every property that has a value at its one copy. Neo4j reads the result as it reads any store and every query answers as before; the store is a fraction of the size.
+
+Such a store must not be written to. A property whose value is shared does not own the records the value is in, so removing the property, or setting another value, frees those records for every other node and edge that has the value. The store therefore says in its own `conf/neo4j.conf` that it is read-only (`server.databases.read_only=neo4j`), and a Neo4j started on it refuses writes; the web stack and the runs of the queries start theirs with that conf. `READ_ONLY.txt` in the store says this to whoever downloads it, and how to get a graph that can be changed (copy the data into a new database through Neo4j, not the files). With `--neo4j_optimise false` a dataload leaves the store as the import wrote it.
+
+#### Running the queries on copies of the store
+
+A store that is not written to can be copied, and its copies stay the same. Both the dataload and the update of the queries below take:
+
+| | |
+|---|---|
+| `--query_tasks N` | a graph's queries are dealt out to N tasks that run at once, each with a Neo4j of its own on its own copy of the store. On a cluster they are N jobs, on as many machines or fewer: each Neo4j listens on a port it finds free. Default 1. |
+| `--neo4j_work_dir DIR` | where a task puts its copy; without it, in its task directory. A directory on a RAM disk (`/dev/shm/grebi`) has the whole store in memory, and the task must then be given memory for the store as well as for Neo4j's heap and page cache. |
+| `--neo_query_pagecache SIZE` | Neo4j's page cache for these runs. Without it Neo4j takes half of the machine's memory less the heap; with the store on a RAM disk, where reading it is already reading memory, it can be small. |
+
+A copy is removed when its task ends, and the logs of its Neo4j are left in the task directory (`neo4j_logs`). A copy left in `--neo4j_work_dir` by a task that was killed is removed by the next task that uses the directory. Queries that have run are in the results store whatever becomes of their task, so tasks that fail cost only the queries they had not finished.
+
 ### Updating the queries without a dataload
 
 A new or changed query template does not need a dataload. `dataload/nextflow/queries.nf` compares the templates with what the database holds and brings the database up to date:
@@ -607,7 +625,7 @@ GREBI_SUBGRAPHS=dismech GREBI_STACK=/path/to/release dataload/scripts/update_que
 GREBI_SUBGRAPHS=dismech GREBI_STACK=/path/to/release dataload/scripts/update_queries_local.sh
 ```
 
-With `GREBI_STACK` the update starts the stack's PostgreSQL itself, runs Neo4j on the stack's own store and puts the templates where its API reads them. The stack must have loaded its `queries/` (it does when it first starts) and be stopped: its PostgreSQL holds a lock on the data directory while it runs, and the update is refused rather than start a second server there. Without `GREBI_STACK` the database is the server the `PG*` variables point at, which can be serving while it is updated. `--only_queries a,b` keeps an update to the queries named.
+With `GREBI_STACK` the update starts the stack's PostgreSQL itself, runs Neo4j on the stack's own store (on copies of it with `--query_tasks` or `--neo4j_work_dir`) and puts the templates where its API reads them. The stack must have loaded its `queries/` (it does when it first starts) and be stopped: its PostgreSQL holds a lock on the data directory while it runs, and the update is refused rather than start a second server there. Without `GREBI_STACK` the database is the server the `PG*` variables point at, which can be serving while it is updated. `--only_queries a,b` keeps an update to the queries named.
 
 On the EBI cluster, `dataload/scripts/update_queries_codon.sh` does the same against the external PostgreSQL of an environment. It takes the connection as `dataload_codon_external_pg.sh` does, and `GREBI_NEO_STORES` (where that environment's unpacked stores are kept), `GREBI_API_URL` and `GREBI_TEMPLATES_DEST`.
 

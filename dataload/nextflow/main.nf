@@ -53,10 +53,32 @@ params.query_store = "${params.out}/query_store"
 // out/query_tables): copy, or link where out/ and the work directory share a
 // filesystem and the files are large.
 params.kept_publish_mode = "copy"
+// Whether each Neo4j store is put through Neo4j's consistency check when it
+// is made. It reads every record: for the test graphs, not for a store of a
+// terabyte.
+params.neo4j_check = false
+// Whether the store neo4j-admin imported is made smaller, and read-only, by
+// grebi_optimise_neo (see 06_create_neo_db/neo4j_import.sh). Without it the
+// store is as the import wrote it, and can be written to.
+params.neo4j_optimise = true
 // Whether Neo4j runs on the store it is given rather than on a copy. Not in a
 // dataload, where the store is create_neo's output; the update of queries
 // between dataloads (queries.nf) runs on a store kept for that purpose.
 params.neo4j_in_place = false
+// Where a run of the materialised queries puts its copy of the Neo4j store;
+// empty for its task directory. A directory on a RAM disk (/dev/shm/grebi)
+// has the whole store in memory: the task's memory must then hold the store
+// as well as Neo4j's heap and page cache, and neo_query_pagecache can be
+// small, the store being in memory already. The copy is removed when the run
+// ends.
+params.neo4j_work_dir = ""
+// Neo4j's page cache for those runs (16g, say); empty for what Neo4j gives
+// itself, which is half of the machine's memory less the heap.
+params.neo_query_pagecache = ""
+// How many tasks a graph's queries are run by, at once, each on a copy of the
+// store with a Neo4j of its own: the store is read-only, so its copies stay
+// the same. The queries are dealt out to the tasks in turn.
+params.query_tasks = 1
 
 include { stamp_graph_metadata } from './processes/00_build/stamp_graph_metadata'
 include { ingest } from './processes/01_ingest/ingest'

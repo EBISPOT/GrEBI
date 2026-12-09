@@ -39,6 +39,10 @@ process create_neo {
     cp -r /opt/neo4j ${subgraph}_neo4j
     export NEO4J_HOME=\$(pwd)/${subgraph}_neo4j
     export NEO4J_db_recovery_fail_on_missing_files=false
+    # whether the store is made smaller and read-only once it is imported, and
+    # whether Neo4j checks the whole of it once it is made (see neo4j_import.sh)
+    export GREBI_NEO4J_OPTIMISE=${params.neo4j_optimise}
+    export GREBI_NEO4J_CHECK=${params.neo4j_check}
     bash /opt/grebi_dataload/06_create_neo_db/neo4j_import.sh ${neo_mem}
     cp ${subgraph}_build.json ${subgraph}_neo4j/BUILD
     """

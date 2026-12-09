@@ -48,8 +48,24 @@ params.api_url = ""
 // where the API reads its templates from; empty to leave them
 params.templates_dest = ""
 params.neo_query_mem = "140g"
-// the kept store is this workflow's to run Neo4j on
+// The kept store is this workflow's to run Neo4j on. It is run on copies all
+// the same when a place for them is given (neo4j_work_dir) or the queries are
+// run by several tasks (query_tasks).
 params.neo4j_in_place = true
+// Where a run of the materialised queries puts its copy of the Neo4j store;
+// empty for its task directory. A directory on a RAM disk (/dev/shm/grebi)
+// has the whole store in memory: the task's memory must then hold the store
+// as well as Neo4j's heap and page cache, and neo_query_pagecache can be
+// small, the store being in memory already. The copy is removed when the run
+// ends.
+params.neo4j_work_dir = ""
+// Neo4j's page cache for those runs (16g, say); empty for what Neo4j gives
+// itself, which is half of the machine's memory less the heap.
+params.neo_query_pagecache = ""
+// How many tasks a graph's queries are run by, at once, each on a copy of the
+// store with a Neo4j of its own: the store is read-only, so its copies stay
+// the same. The queries are dealt out to the tasks in turn.
+params.query_tasks = 1
 params.kept_publish_mode = "copy"
 params.pg_parallel_workers = 2
 params.external_pg_maintenance_work_mem = "1GB"

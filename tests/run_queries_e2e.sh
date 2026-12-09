@@ -16,8 +16,9 @@
 #   1. edits a query template, adds one and removes one, and checks that the
 #      plan (the dry run) says exactly that and changes nothing;
 #   2. runs the update against the stack while it serves: the two queries are
-#      run and loaded, the removed one is dropped, the other tables are not
-#      touched, and the API, never restarted, serves the result;
+#      run, by two tasks at once on a copy of the Neo4j store each, and
+#      loaded, the removed one is dropped, the other tables are not touched,
+#      and the API, never restarted, serves the result;
 #   3. runs it again: there is nothing to do;
 #   4. restarts the stack: it keeps what the update loaded, and its database
 #      cannot be started a second time by an update while it runs;
@@ -148,7 +149,16 @@ expect "planned removed" "$(planned removed)" "[\"$REMOVED\"]"
 expect "the dry run changed nothing" "$(sql "select query_id, query_hash from graph_queries order by 1")" "$ALL_AT_FIRST"
 
 step "2. The update, against the stack while it serves"
-update_live
+# The two queries are dealt out to two tasks, which run at once, each with a
+# Neo4j of its own on its own copy of the store, in the directory given for
+# the copies (a RAM disk, where there is one to give).
+COPIES="$WORK/neo4j_copies"
+touch "$WORK/before_the_update"
+update_live --query_tasks 2 --neo4j_work_dir "$COPIES"
+# each task leaves the queries it was given in its task directory
+SHARES=$(find "$(readlink -f "$GREBI_HOME/tmp")/NXF_WORK" -name queries_run.txt -newer "$WORK/before_the_update" -exec cat {} + | sort | tr '\n' ' ')
+expect "the queries each task was given" "$SHARES" "$CHANGED $ADDED "
+expect "the copies of the store left when the tasks ended" "$(ls -A "$COPIES")" ""
 grep -q " 0 wrong" "$OUT/queries_check.txt" || fail "the update's own check: $(cat "$OUT/queries_check.txt")"
 HASH_EDITED=$(hash_of "$CHANGED")
 [ "$HASH_EDITED" != "$HASH_AT_FIRST" ] || fail "$CHANGED was not loaded again"
