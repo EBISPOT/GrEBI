@@ -217,6 +217,19 @@ def remove_abandoned_copies(work_dir):
             pass    # held by a run that is alive, or gone already
 
 
+def tree_bytes(directory):
+    """What the files under a directory come to, links followed: the room a
+    copy of it takes."""
+    total = 0
+    for parent, _, files in os.walk(directory, followlinks=True):
+        for name in files:
+            try:
+                total += os.path.getsize(os.path.join(parent, name))
+            except OSError:
+                pass    # a link to nothing: cp will say so
+    return total
+
+
 class WorkingCopy:
     """A copy of a Neo4j store for one run, removed when the run ends.
 
@@ -246,6 +259,13 @@ class WorkingCopy:
         self.home = os.path.join(self.dir, "neo4j")
         started = time.time()
         try:
+            # A store that does not fit is found before it is copied, not when
+            # the last of the room has gone to it: on a RAM disk that room is
+            # the machine's memory, and a store is minutes of copying.
+            needed, free = tree_bytes(source_home), shutil.disk_usage(base).free
+            if needed > free:
+                sys.exit(f"{source_home} is {needed / 1e9:,.1f} GB and {base} has {free / 1e9:,.1f} GB free: "
+                         f"no copy of the store can be made there")
             subprocess.run(["cp", "-rL", "--reflink=auto", source_home, self.home], check=True)
         except BaseException:
             # no room for it, or the run was told to stop: nothing is left of it

@@ -149,12 +149,12 @@ expect "planned removed" "$(planned removed)" "[\"$REMOVED\"]"
 expect "the dry run changed nothing" "$(sql "select query_id, query_hash from graph_queries order by 1")" "$ALL_AT_FIRST"
 
 step "2. The update, against the stack while it serves"
-# The two queries are dealt out to two tasks, which run at once, each with a
-# Neo4j of its own on its own copy of the store, in the directory given for
-# the copies (a RAM disk, where there is one to give).
+# Each of the two queries has a task of its own ("all"), and the two run at
+# once, each with a Neo4j of its own on its own copy of the store, in the
+# directory given for the copies (a RAM disk, where there is one to give).
 COPIES="$WORK/neo4j_copies"
 touch "$WORK/before_the_update"
-update_live --query_tasks 2 --neo4j_work_dir "$COPIES"
+update_live --query_tasks all --neo4j_work_dir "$COPIES"
 # each task leaves the queries it was given in its task directory
 SHARES=$(find "$(readlink -f "$GREBI_HOME/tmp")/NXF_WORK" -name queries_run.txt -newer "$WORK/before_the_update" -exec cat {} + | sort | tr '\n' ' ')
 expect "the queries each task was given" "$SHARES" "$CHANGED $ADDED "

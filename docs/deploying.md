@@ -599,9 +599,15 @@ A store that is not written to can be copied, and its copies stay the same. Both
 
 | | |
 |---|---|
-| `--query_tasks N` | a graph's queries are dealt out to N tasks that run at once, each with a Neo4j of its own on its own copy of the store. On a cluster they are N jobs, on as many machines or fewer: each Neo4j listens on a port it finds free. Default 1. |
-| `--neo4j_work_dir DIR` | where a task puts its copy; without it, in its task directory. A directory on a RAM disk (`/dev/shm/grebi`) has the whole store in memory, and the task must then be given memory for the store as well as for Neo4j's heap and page cache. |
+| `--query_tasks N` | a graph's queries are dealt out to N tasks that run at once, each with a Neo4j of its own on its own copy of the store; `--query_tasks all` gives each query a task of its own. On a cluster they are that many jobs, on as many machines or fewer: each Neo4j listens on a port it finds free. Default 1. |
+| `--neo4j_work_dir DIR` | where a task puts its copy; without it, in its task directory. A directory under `/dev/shm` (`/dev/shm/grebi`) is a RAM disk: the whole store is then in memory, and the task asks for the size of the store on top of `--neo_query_task_mem`. |
+| `--neo4j_work_dir_capacity SIZE` | the largest store that RAM disk holds (`900 GB`). The queries of a graph whose store is larger are run as without `--neo4j_work_dir` and `--query_tasks`: by one task, on a copy in its task directory. Without it every store is taken to fit. |
+| `--neo_query_task_mem SIZE` | what a task asks for besides a copy in memory: Neo4j's heap (`--neo_query_mem`), its page cache and the rest. Default `8 GB`. A config that sets `memory` for `run_materialised_queries` itself (the local ones do) has that instead, whatever the store. |
 | `--neo_query_pagecache SIZE` | Neo4j's page cache for these runs. Without it Neo4j takes half of the machine's memory less the heap; with the store on a RAM disk, where reading it is already reading memory, it can be small. |
+
+Every copy takes the room of the whole store where it is put, and the tasks run at once: with `--query_tasks all` and no RAM disk, a graph of 30 queries has 30 copies of its store on the work directory's disk. On a RAM disk the room is memory, which the tasks ask for. A RAM disk is by default half of its machine's memory, so a task with a copy on one asks for at least twice the size of the store, and any machine that can give it that has a RAM disk the copy fits on. The size is measured when the store is made, so nothing has to be known about it beforehand: a store that turns out larger than `--neo4j_work_dir_capacity` has its queries run the old way, and the run says so. A task whose copy does not fit where it was told to put it stops before it copies anything.
+
+On the EBI cluster (`codon_nextflow.config`) each query has a task of its own with its copy in `/dev/shm`. A job there has a `/dev/shm` to itself, which goes when the job ends.
 
 A copy is removed when its task ends, and the logs of its Neo4j are left in the task directory (`neo4j_logs`). A copy left in `--neo4j_work_dir` by a task that was killed is removed by the next task that uses the directory. Queries that have run are in the results store whatever becomes of their task, so tasks that fail cost only the queries they had not finished.
 

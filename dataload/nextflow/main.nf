@@ -67,17 +67,27 @@ params.neo4j_optimise = true
 params.neo4j_in_place = false
 // Where a run of the materialised queries puts its copy of the Neo4j store;
 // empty for its task directory. A directory on a RAM disk (/dev/shm/grebi)
-// has the whole store in memory: the task's memory must then hold the store
-// as well as Neo4j's heap and page cache, and neo_query_pagecache can be
-// small, the store being in memory already. The copy is removed when the run
-// ends.
+// has the whole store in memory: the task then asks for the size of the store
+// on top of neo_query_task_mem, and neo_query_pagecache can be small, the
+// store being in memory already. The copy is removed when the run ends.
 params.neo4j_work_dir = ""
+// The largest store a RAM disk given as neo4j_work_dir holds ("900 GB");
+// empty for any. The queries of a graph whose store is larger are run as
+// without neo4j_work_dir and query_tasks: by one task, on a copy in its task
+// directory.
+params.neo4j_work_dir_capacity = ""
 // Neo4j's page cache for those runs (16g, say); empty for what Neo4j gives
 // itself, which is half of the machine's memory less the heap.
 params.neo_query_pagecache = ""
+// What a task that runs queries asks for, besides a copy of the store in
+// memory: Neo4j's heap (neo_query_mem), its page cache and the rest.
+params.neo_query_task_mem = "8 GB"
 // How many tasks a graph's queries are run by, at once, each on a copy of the
 // store with a Neo4j of its own: the store is read-only, so its copies stay
-// the same. The queries are dealt out to the tasks in turn.
+// the same. The queries are dealt out to the tasks in turn; "all" is a task
+// to each query. Each copy takes the room of the store where it is put: in
+// memory with neo4j_work_dir on a RAM disk, on the work directory's disk
+// without.
 params.query_tasks = 1
 
 include { stamp_graph_metadata } from './processes/00_build/stamp_graph_metadata'

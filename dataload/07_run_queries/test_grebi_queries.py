@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Unit tests for the identity of a query, the results store and the plan (no Neo4j, no PostgreSQL)."""
 
+import collections
 import json
 import os
 import shutil
@@ -319,6 +320,34 @@ class TestTheRunnersNeo4j(unittest.TestCase):
         with self.assertRaises(subprocess.CalledProcessError):
             self.runner.WorkingCopy(str(self.d / "no_such_store"), "g1", str(work))
         self.assertEqual(os.listdir(work), [])
+
+    def test_a_store_there_is_no_room_for_is_not_copied(self):
+        work = self.d / "ramdisk"
+        (self.store / "data" / "big").write_bytes(b"x" * 5000)
+        room = collections.namedtuple("usage", "total used free")
+        with mock.patch.object(self.runner.shutil, "disk_usage", return_value=room(10_000, 6_000, 4_000)):
+            with self.assertRaises(SystemExit) as refused:
+                self.runner.WorkingCopy(str(self.store), "g1", str(work))
+        self.assertIn("no copy of the store can be made there", str(refused.exception))
+        self.assertIn(str(work), str(refused.exception))
+        self.assertEqual(os.listdir(work), [], "nothing was copied, and nothing is left")
+        # with room for it, the same store is copied
+        with mock.patch.object(self.runner.shutil, "disk_usage", return_value=room(10_000_000, 0, 10_000_000)):
+            copy = self.runner.WorkingCopy(str(self.store), "g1", str(work))
+        self.assertEqual((Path(copy.home) / "data" / "big").stat().st_size, 5000)
+        copy.remove(keep_logs_in=None)
+
+    def test_the_room_a_copy_takes_is_what_its_files_come_to_links_followed(self):
+        (self.d / "elsewhere").mkdir()
+        (self.d / "elsewhere" / "linked").write_bytes(b"y" * 300)
+        tree = self.d / "tree"
+        (tree / "sub").mkdir(parents=True)
+        (tree / "a").write_bytes(b"x" * 100)
+        (tree / "sub" / "b").write_bytes(b"x" * 20)
+        os.symlink(self.d / "elsewhere", tree / "link")
+        os.symlink(self.d / "nowhere", tree / "broken")
+        self.assertEqual(self.runner.tree_bytes(str(tree)), 420)
+        self.assertEqual(self.runner.tree_bytes(str(self.d / "no_such_store")), 0)
 
     def test_without_a_place_for_it_the_copy_is_in_the_working_directory(self):
         here = os.getcwd()
