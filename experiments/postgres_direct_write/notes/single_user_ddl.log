@@ -1,0 +1,52 @@
+postgres (PostgreSQL) 18.6
+== 1. single-user: the database
+exit 0
+== 2. single-user: extensions, empty tables, every kind of index, the file paths
+exit 0 in 0s
+0
+== 3. what was written, and whether the files are there
+pg_toast_13977	t	heap	base/13567/13980
+pg_toast_13982	t	heap	base/13567/13985
+pg_toast_13987	t	heap	base/13567/13992
+pg_toast_13994	t	heap	base/13567/13998
+autocomplete_t	r	heap	base/13567/13994
+blobs_t	r	heap	base/13567/13987
+edges_t	r	heap	base/13567/13977
+nodes_t	r	heap	base/13567/13982
+blobs_t_pkey	i	btree	base/13567/14019
+idx_autocomplete_t_trgm	i	gin	base/13567/14021
+idx_edges_t_broad_match_from	i	btree	base/13567/14006
+idx_edges_t_broad_match_to	i	btree	base/13567/14005
+idx_edges_t_datasources_gin	i	gin	base/13567/14004
+idx_edges_t_edgeId	i	btree	base/13567/14000
+idx_edges_t_fromNodeId	i	btree	base/13567/14001
+idx_edges_t_fromNodeId_type	i	btree	base/13567/14008
+idx_edges_t_toNodeId	i	btree	base/13567/14002
+idx_edges_t_toNodeId_type	i	btree	base/13567/14007
+idx_edges_t_type	i	btree	base/13567/14003
+idx_nodes_t_curie	i	btree	base/13567/14010
+idx_nodes_t_datasources_gin	i	gin	base/13567/14016
+idx_nodes_t_embedding_model_a	i	hnsw	base/13567/14018
+idx_nodes_t_grebi_curie	i	btree	base/13567/14011
+idx_nodes_t_name	i	btree	base/13567/14012
+idx_nodes_t_name_lower	i	btree	base/13567/14014
+idx_nodes_t_name_trgm	i	gin	base/13567/14013
+idx_nodes_t_nodeId	i	btree	base/13567/14009
+idx_nodes_t_sourceIds_gin	i	gin	base/13567/14017
+idx_nodes_t_type_gin	i	gin	base/13567/14015
+pg_toast_13977_index	i	btree	base/13567/13981
+pg_toast_13982_index	i	btree	base/13567/13986
+pg_toast_13987_index	i	btree	base/13567/13993
+pg_toast_13994_index	i	btree	base/13567/13999
+relations listed: 33; listening sockets or pid file after single-user mode: 0
+== 4. a normal server on the directory, to look
+21|t
+pg_trgm|1.6
+plpgsql|1.0
+vector|0.8.7
+0|0|0
+CREATE EXTENSION
+
+C|C|UTF8
+on
+== done

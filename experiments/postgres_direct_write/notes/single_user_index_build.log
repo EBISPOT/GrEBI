@@ -1,0 +1,9 @@
+== single-user mode
+exit 0 in 5s
+building index "t_a" on table "t" serially
+building index "t_d" on table "t" serially
+0
+== a server, the same statements
+building index "t_a" on table "t" with request for 1 parallel workers
+building index "t_d" on table "t" with request for 1 parallel workers
+== done

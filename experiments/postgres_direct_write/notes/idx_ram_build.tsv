@@ -1,0 +1,10 @@
+# 2026-12-09T01:40:45 reps=2 mwm=2GB workers=(planner) set=[]
+idx_edges_synth_edgeId	btree	edges_synth	407199744	1.90	1.91	
+idx_edges_synth_fromNodeId	btree	edges_synth	57679872	1.25	1.23	
+idx_edges_synth_toNodeId	btree	edges_synth	110575616	2.03	2.04	
+idx_edges_synth_type	btree	edges_synth	42786816	1.79	1.83	
+idx_edges_synth_datasources_gin	gin	edges_synth	11698176	0.89	0.89	
+idx_edges_synth_broad_match_to	btree	edges_synth	3227648	0.68	0.66	
+idx_edges_synth_broad_match_from	btree	edges_synth	3227648	0.65	0.70	
+idx_edges_synth_toNodeId_type	btree	edges_synth	640360448	2.74	2.81	
+idx_edges_synth_fromNodeId_type	btree	edges_synth	637583360	1.95	1.92	

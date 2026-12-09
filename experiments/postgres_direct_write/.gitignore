@@ -1,0 +1,7 @@
+# What the scripts make here and nobody should commit: clusters, synthetic
+# table files, the writer's output (gigabytes).
+work/
+# The repository ignores *.tsv and *.txt everywhere; the timing tables in
+# notes/ are kept.
+!notes/*.tsv
+!notes/*.txt

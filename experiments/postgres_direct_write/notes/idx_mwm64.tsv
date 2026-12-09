@@ -1,0 +1,5 @@
+# 2026-12-09T01:43:53 reps=2 mwm=64MB workers=(planner) set=[]
+idx_edges_synth_edgeId	btree	edges_synth	407199744	2.44	2.46	
+idx_edges_synth_toNodeId	btree	edges_synth	110575616	2.87	2.84	
+idx_edges_synth_toNodeId_type	btree	edges_synth	640360448	3.91	3.93	
+idx_edges_synth_fromNodeId_type	btree	edges_synth	637583360	3.10	3.05	

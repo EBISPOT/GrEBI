@@ -1,0 +1,8 @@
+# 2026-12-09T01:29:46 reps=1 mwm=2GB workers=(planner) set=[]
+idx_nodes_synth_embedding_llama_embed_nemotron_8b_pca512	hnsw	nodes_synth	682680320	86.69	
+# 2026-12-09T01:31:13 reps=1 mwm=2GB workers=11 set=[]
+idx_nodes_synth_embedding_llama_embed_nemotron_8b_pca512	hnsw	nodes_synth	682680320	71.58	
+# 2026-12-09T01:32:24 reps=1 mwm=72MB workers=4 set=[]
+idx_nodes_synth_embedding_llama_embed_nemotron_8b_pca512	hnsw	nodes_synth	682680320	233.30	NOTICE:NOTICE: hnsw graph no longer fits into maintenance_work_mem after 26130 tuples DETAIL: Building will take significantly more time. HINT: Increase maintenance_wo
+# 2026-12-09T01:36:18 reps=1 mwm=1GB workers=4 set=[]
+idx_nodes_synth_embedding_llama_embed_nemotron_8b_pca512	hnsw	nodes_synth	682680320	86.25	

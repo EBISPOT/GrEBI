@@ -1,0 +1,25 @@
+J=1 mwm=2GB workers=(planner) 9 statements: wall 17.7 s; sum of statement times 17.7 s; slowest idx_edges_synth_toNodeId_type 3.2 s
+J=1 mwm=2GB workers=(planner) 9 statements: wall 15.2 s; sum of statement times 15.2 s; slowest idx_edges_synth_toNodeId_type 3.0 s
+J=3 mwm=2GB workers=(planner) 9 statements: wall 13.4 s; sum of statement times 37.1 s; slowest idx_edges_synth_toNodeId 13.4 s
+J=3 mwm=2GB workers=(planner) 9 statements: wall 11.6 s; sum of statement times 33.0 s; slowest idx_edges_synth_toNodeId 11.6 s
+J=9 mwm=2GB workers=(planner) 9 statements: wall 11.9 s; sum of statement times 62.7 s; slowest idx_edges_synth_toNodeId_type 11.9 s
+J=9 mwm=2GB workers=(planner) 9 statements: wall 11.4 s; sum of statement times 57.2 s; slowest idx_edges_synth_toNodeId_type 11.4 s
+J=9 mwm=2GB workers=2 9 statements: wall 11.8 s; sum of statement times 56.6 s; slowest idx_edges_synth_toNodeId_type 11.8 s
+J=9 mwm=2GB workers=2 9 statements: wall 11.4 s; sum of statement times 54.3 s; slowest idx_edges_synth_toNodeId_type 11.4 s
+24
+--- edges indexes, max_parallel_workers=24
+J=1 mwm=2GB workers=(planner) 9 statements: wall 15.0 s; sum of statement times 15.0 s; slowest idx_edges_synth_toNodeId_type 2.9 s
+J=1 mwm=2GB workers=(planner) 9 statements: wall 13.4 s; sum of statement times 13.4 s; slowest idx_edges_synth_toNodeId_type 2.7 s
+J=3 mwm=2GB workers=(planner) 9 statements: wall 7.9 s; sum of statement times 19.5 s; slowest idx_edges_synth_toNodeId_type 3.5 s
+J=3 mwm=2GB workers=(planner) 9 statements: wall 8.5 s; sum of statement times 21.1 s; slowest idx_edges_synth_toNodeId_type 3.9 s
+J=9 mwm=2GB workers=(planner) 9 statements: wall 12.1 s; sum of statement times 54.2 s; slowest idx_edges_synth_toNodeId_type 12.1 s
+J=9 mwm=2GB workers=(planner) 9 statements: wall 11.7 s; sum of statement times 52.7 s; slowest idx_edges_synth_toNodeId_type 11.7 s
+--- HNSW alone, then while the edges indexes are built 3 at a time (repeated)
+idx_nodes_synth_embedding_llama_embed_nemotron_8b_pca512	hnsw	nodes_synth	682680320	84.88	
+J=3 mwm=2GB workers=(planner) 9 statements: wall 12.7 s; sum of statement times 32.7 s; slowest idx_edges_synth_toNodeId_type 6.3 s
+J=3 mwm=2GB workers=(planner) 9 statements: wall 12.5 s; sum of statement times 32.8 s; slowest idx_edges_synth_toNodeId_type 5.6 s
+J=3 mwm=2GB workers=(planner) 9 statements: wall 11.5 s; sum of statement times 29.7 s; slowest idx_edges_synth_toNodeId_type 5.4 s
+J=3 mwm=2GB workers=(planner) 9 statements: wall 11.2 s; sum of statement times 28.6 s; slowest idx_edges_synth_toNodeId_type 5.3 s
+J=3 mwm=2GB workers=(planner) 9 statements: wall 12.0 s; sum of statement times 30.5 s; slowest idx_edges_synth_toNodeId_type 5.4 s
+J=3 mwm=2GB workers=(planner) 9 statements: wall 11.9 s; sum of statement times 30.2 s; slowest idx_edges_synth_toNodeId_type 5.7 s
+idx_nodes_synth_embedding_llama_embed_nemotron_8b_pca512	hnsw	nodes_synth	682680320	148.22	

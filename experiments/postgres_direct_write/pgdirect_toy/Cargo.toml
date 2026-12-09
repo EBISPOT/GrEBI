@@ -1,0 +1,13 @@
+[package]
+name = "pgdirect_toy"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# Experiment only (see ../REPORT.md): writes PostgreSQL 18 heap, visibility map
+# and B-tree relation files from PGCOPY binary input, without a server.
+# No dependencies, so that it builds offline.
+
+[profile.release]
+opt-level = 3
+debug = false

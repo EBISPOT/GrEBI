@@ -1,0 +1,24 @@
+# 2026-12-09T00:51:28 reps=3 mwm=2GB workers=(planner) set=[]
+idx_edges_synth_edgeId	btree	edges_synth	407199744	2.47	2.33	2.33	
+idx_edges_synth_fromNodeId	btree	edges_synth	57679872	1.76	1.80	1.78	
+idx_edges_synth_toNodeId	btree	edges_synth	110575616	2.79	2.55	2.53	
+idx_edges_synth_type	btree	edges_synth	42786816	2.26	2.27	2.23	
+idx_edges_synth_datasources_gin	gin	edges_synth	11689984	1.09	1.16	1.12	
+idx_edges_synth_broad_match_to	btree	edges_synth	3227648	0.78	0.80	0.82	
+idx_edges_synth_broad_match_from	btree	edges_synth	3227648	0.77	0.72	0.73	
+idx_edges_synth_toNodeId_type	btree	edges_synth	640360448	3.39	3.37	3.32	
+idx_edges_synth_fromNodeId_type	btree	edges_synth	637583360	2.50	2.38	2.47	
+idx_nodes_synth_nodeId	btree	nodes_synth	102809600	1.23	0.62	0.60	
+idx_nodes_synth_curie	btree	nodes_synth	37216256	10.44	0.61	0.62	
+idx_nodes_synth_grebi_curie	btree	nodes_synth	102809600	0.61	0.62	0.61	
+idx_nodes_synth_name	btree	nodes_synth	88997888	0.72	0.69	0.67	
+idx_nodes_synth_name_trgm	gin	nodes_synth	140099584	3.27	3.22	6.64	
+idx_nodes_synth_name_lower	btree	nodes_synth	88997888	0.66	0.66	0.73	
+idx_nodes_synth_type_gin	gin	nodes_synth	8142848	0.41	0.40	0.38	
+idx_nodes_synth_datasources_gin	gin	nodes_synth	7782400	0.44	0.38	0.36	
+idx_nodes_synth_sourceIds_gin	gin	nodes_synth	597000192	9.66	20.77	9.53	
+blobs_synth_pkey	btree	blobs_synth	509984768	10.16	2.52	2.63	
+idx_autocomplete_synth_trgm	gin	autocomplete_synth	97591296	4.90	7.27	3.54	
+idx_matq_synth_q1_row	btree	matq_synth_q1	67403776	0.64	0.67	0.65	
+idx_matq_synth_q1_disease_nid	btree	matq_synth_q1	74227712	1.20	1.24	1.24	
+idx_matq_synth_q1_gene_nid	btree	matq_synth_q1	81485824	1.20	1.21	1.16	

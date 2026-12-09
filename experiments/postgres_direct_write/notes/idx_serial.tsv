@@ -1,0 +1,6 @@
+# 2026-12-09T01:44:18 reps=2 mwm=2GB workers=(planner) set=['max_parallel_maintenance_workers=0']
+idx_edges_synth_edgeId	btree	edges_synth	407199744	3.04	3.05	
+idx_edges_synth_toNodeId_type	btree	edges_synth	640360448	6.68	6.73	
+idx_nodes_synth_name_trgm	gin	nodes_synth	140091392	8.36	8.41	
+idx_nodes_synth_sourceIds_gin	gin	nodes_synth	597000192	12.71	14.34	
+idx_autocomplete_synth_trgm	gin	autocomplete_synth	97591296	7.80	7.58	

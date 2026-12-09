@@ -1,0 +1,189 @@
+# base2: 2026-12-09T01:20:03Z MWM=2GB SHARED_BUFFERS=4GB PAR_MAINT=12 args: 
+# extra conf: 
+Discovered subgraphs: synth
+=== Creating extensions ===
+  extensions done.
+=== Processing subgraph: synth ===
+  edges_synth: 8 files, 6.6GB total
+    [1/8] postgres_edges_synth_000000.pgbin (850.0MB)
+    [2/8] postgres_edges_synth_000001.pgbin (847.5MB)
+    [3/8] postgres_edges_synth_000002.pgbin (847.5MB)
+    [4/8] postgres_edges_synth_000003.pgbin (847.9MB)
+    [5/8] postgres_edges_synth_000004.pgbin (850.0MB)
+    [6/8] postgres_edges_synth_000005.pgbin (848.3MB)
+    [7/8] postgres_edges_synth_000006.pgbin (847.5MB)
+    [8/8] postgres_edges_synth_000007.pgbin (848.3MB)
+  edges_synth: committed in 22.3s (304.9 MB/s)
+  nodes_synth: 8 files, 1.7GB total
+    [1/8] postgres_nodes_synth_000000.pgbin (213.3MB)
+    [2/8] postgres_nodes_synth_000001.pgbin (211.7MB)
+    [3/8] postgres_nodes_synth_000002.pgbin (211.8MB)
+    [4/8] postgres_nodes_synth_000003.pgbin (212.0MB)
+    [5/8] postgres_nodes_synth_000004.pgbin (213.3MB)
+    [6/8] postgres_nodes_synth_000005.pgbin (212.3MB)
+    [7/8] postgres_nodes_synth_000006.pgbin (211.7MB)
+    [8/8] postgres_nodes_synth_000007.pgbin (212.3MB)
+  nodes_synth: committed in 9.3s (183.0 MB/s)
+  blobs_synth: 16 files, 5.0GB total
+    [1/16] postgres_blobs_synth_edges_000000.pgbin (430.7MB)
+    [2/16] postgres_blobs_synth_edges_000001.pgbin (430.6MB)
+    [3/16] postgres_blobs_synth_edges_000002.pgbin (430.7MB)
+    [4/16] postgres_blobs_synth_edges_000003.pgbin (430.7MB)
+    [5/16] postgres_blobs_synth_edges_000004.pgbin (430.7MB)
+    [6/16] postgres_blobs_synth_edges_000005.pgbin (430.5MB)
+    [7/16] postgres_blobs_synth_edges_000006.pgbin (430.8MB)
+    [8/16] postgres_blobs_synth_edges_000007.pgbin (430.6MB)
+    [9/16] postgres_blobs_synth_nodes_000000.pgbin (206.6MB)
+    [10/16] postgres_blobs_synth_nodes_000001.pgbin (206.1MB)
+    [11/16] postgres_blobs_synth_nodes_000002.pgbin (206.0MB)
+    [12/16] postgres_blobs_synth_nodes_000003.pgbin (206.2MB)
+    [13/16] postgres_blobs_synth_nodes_000004.pgbin (206.6MB)
+    [14/16] postgres_blobs_synth_nodes_000005.pgbin (206.2MB)
+    [15/16] postgres_blobs_synth_nodes_000006.pgbin (206.2MB)
+    [16/16] postgres_blobs_synth_nodes_000007.pgbin (206.2MB)
+  blobs_synth: committed in 53.3s (95.6 MB/s)
+  autocomplete_synth: 1 files, 52.9MB total
+    [1/1] autocomplete_synth_0.pgbin (52.9MB)
+  autocomplete_synth: committed in 0.6s (95.3 MB/s)
+  Creating 22 indexes for synth...
+    [1/22] CREATE INDEX "idx_edges_synth_edgeId" ON "edges_synth" USING btree ...
+  index_synth_1 done.
+    [1/22] done (5.6s)
+    [2/22] CREATE INDEX "idx_edges_synth_fromNodeId" ON "edges_synth" USING btree ...
+  index_synth_2 done.
+    [2/22] done (2.0s)
+    [3/22] CREATE INDEX "idx_edges_synth_toNodeId" ON "edges_synth" USING btree ...
+  index_synth_3 done.
+    [3/22] done (3.0s)
+    [4/22] CREATE INDEX "idx_edges_synth_type" ON "edges_synth" USING btree ...
+  index_synth_4 done.
+    [4/22] done (11.7s)
+    [5/22] CREATE INDEX "idx_edges_synth_datasources_gin" ON "edges_synth" USING gin ...
+  index_synth_5 done.
+    [5/22] done (1.6s)
+    [6/22] CREATE INDEX "idx_edges_synth_broad_match_to" ON "edges_synth" ...
+  index_synth_6 done.
+    [6/22] done (1.3s)
+    [7/22] CREATE INDEX "idx_edges_synth_broad_match_from" ON "edges_synth" ...
+  index_synth_7 done.
+    [7/22] done (7.1s)
+    [8/22] CREATE INDEX "idx_edges_synth_toNodeId_type" ON "edges_synth" ...
+  index_synth_8 done.
+    [8/22] done (3.8s)
+    [9/22] CREATE INDEX "idx_edges_synth_fromNodeId_type" ON "edges_synth" ...
+  index_synth_9 done.
+    [9/22] done (2.9s)
+    [10/22] CREATE INDEX "idx_nodes_synth_nodeId" ON "nodes_synth" USING btree ...
+  index_synth_10 done.
+    [10/22] done (0.7s)
+    [11/22] CREATE INDEX "idx_nodes_synth_curie" ON "nodes_synth" USING btree ...
+  index_synth_11 done.
+    [11/22] done (0.6s)
+    [12/22] CREATE INDEX "idx_nodes_synth_grebi_curie" ON "nodes_synth" USING btree ...
+  index_synth_12 done.
+    [12/22] done (0.6s)
+    [13/22] CREATE INDEX "idx_nodes_synth_name" ON "nodes_synth" USING btree ...
+  index_synth_13 done.
+    [13/22] done (0.6s)
+    [14/22] CREATE INDEX "idx_nodes_synth_name_trgm" ON "nodes_synth" USING gin ...
+  index_synth_14 done.
+    [14/22] done (10.4s)
+    [15/22] CREATE INDEX "idx_nodes_synth_name_lower" ON "nodes_synth" USING btree ...
+  index_synth_15 done.
+    [15/22] done (0.6s)
+    [16/22] CREATE INDEX "idx_nodes_synth_type_gin" ON "nodes_synth" USING gin ...
+  index_synth_16 done.
+    [16/22] done (0.3s)
+    [17/22] CREATE INDEX "idx_nodes_synth_datasources_gin" ON "nodes_synth" USING gin ...
+  index_synth_17 done.
+    [17/22] done (0.3s)
+    [18/22] CREATE INDEX "idx_nodes_synth_sourceIds_gin" ON "nodes_synth" USING gin ...
+  index_synth_18 done.
+    [18/22] done (11.9s)
+    [19/22] CREATE INDEX "idx_nodes_synth_embedding_llama_embed_nemotron_8b_pca512" ON "nodes_synth" USING hnsw ...
+  index_synth_19 done.
+    [19/22] done (109.8s)
+    [20/22] CREATE INDEX "idx_nodes_synth_embedding_text_embedding_3_small_pca512" ON "nodes_synth" USING hnsw ...
+  index_synth_20 done.
+    [20/22] done (76.9s)
+    [21/22] ALTER TABLE "blobs_synth" ADD PRIMARY KEY ...
+  index_synth_21 done.
+    [21/22] done (2.4s)
+    [22/22] CREATE INDEX "idx_autocomplete_synth_trgm" ON "autocomplete_synth" USING gin ...
+  index_synth_22 done.
+    [22/22] done (2.9s)
+  Indexes for synth created in 256.8s
+  analyze_synth done.
+  0 nameless types/datasources get a partial name index for synth: 
+  SIZING synth: biolink:gene_to_disease_association edges = 0, non-CTD = 0 (materialised disease_to_genes/gene_to_diseases rows)
+=== Loading graph metadata ===
+  synth: build synth synthbuild
+  graph_metadata done.
+  analyze_metadata done.
+  graph_queries done.
+=== Loading prefix map ===
+  grebi_prefix_map done.
+=== Base loaded ===
+=== Queries of synth ===
+  matq_synth_q1: building as matqtmp_959db8be_bf7142592c7d2451 (h1)
+  matqtmp_959db8be_bf7142592c7d2451: 1 files, 1.7GB total
+    [1/1] matq_synth_q1.pgbin (1.7GB)
+  matqtmp_959db8be_bf7142592c7d2451: committed in 13.8s (127.6 MB/s)
+  Creating 3 indexes for matq_synth_q1...
+    [1/3] CREATE INDEX "matqtmp_959db8be_bf7142592c7d2451_i0" ON "matqtmp_959db8be_bf7142592c7d2451" USING btree ...
+  index_matq_synth_q1_1 done.
+    [1/3] done (0.7s)
+    [2/3] CREATE INDEX "matqtmp_959db8be_bf7142592c7d2451_i1" ON "matqtmp_959db8be_bf7142592c7d2451" USING btree ...
+  index_matq_synth_q1_2 done.
+    [2/3] done (1.1s)
+    [3/3] CREATE INDEX "matqtmp_959db8be_bf7142592c7d2451_i2" ON "matqtmp_959db8be_bf7142592c7d2451" USING btree ...
+  index_matq_synth_q1_3 done.
+    [3/3] done (1.2s)
+  Indexes for matq_synth_q1 created in 2.9s
+  swap_matq_synth_q1 done.
+=== Queries loaded: 1 loaded, 0 unchanged, 0 removed ===
+# TOTAL base 343.2 s, queries 17.0 s
+# SIZE	autocomplete_synth	r	heap	83034112	1000000
+# SIZE	blobs_synth	r	heap	4968153088	8989353
+# SIZE	edges_synth	r	heap	6144655360	5999840
+# SIZE	graph_metadata	r	heap	8192	1
+# SIZE	graph_queries	r	heap	8192	-1
+# SIZE	grebi_prefix_map	r	heap	8192	-1
+# SIZE	matq_synth_q1	r	heap	1977090048	3000002
+# SIZE	nodes_synth	r	heap	830726144	3000481
+# SIZE	blobs_synth_pkey	i	btree	509984768	8989353
+# SIZE	graph_metadata_pkey	i	btree	16384	1
+# SIZE	graph_queries_pkey	i	btree	16384	0
+# SIZE	grebi_prefix_map_pkey	i	btree	16384	0
+# SIZE	idx_autocomplete_synth_trgm	i	gin	97591296	1000000
+# SIZE	idx_edges_synth_broad_match_from	i	btree	3227648	59199
+# SIZE	idx_edges_synth_broad_match_to	i	btree	3227648	59199
+# SIZE	idx_edges_synth_datasources_gin	i	gin	11689984	5999840
+# SIZE	idx_edges_synth_edgeId	i	btree	407199744	5999840
+# SIZE	idx_edges_synth_fromNodeId	i	btree	57679872	5999840
+# SIZE	idx_edges_synth_fromNodeId_type	i	btree	637583360	5999840
+# SIZE	idx_edges_synth_toNodeId	i	btree	110575616	5999840
+# SIZE	idx_edges_synth_toNodeId_type	i	btree	640360448	5999840
+# SIZE	idx_edges_synth_type	i	btree	42786816	5999840
+# SIZE	idx_matq_synth_q1_disease_nid	i	btree	74227712	3000002
+# SIZE	idx_matq_synth_q1_gene_nid	i	btree	81485824	3000002
+# SIZE	idx_matq_synth_q1_row	i	btree	67403776	3000002
+# SIZE	idx_nodes_synth_curie	i	btree	37216256	3000481
+# SIZE	idx_nodes_synth_datasources_gin	i	gin	7782400	3000481
+# SIZE	idx_nodes_synth_embedding_llama_embed_nemotron_8b_pca512	i	hnsw	682680320	3000481
+# SIZE	idx_nodes_synth_embedding_text_embedding_3_small_pca512	i	hnsw	682680320	3000481
+# SIZE	idx_nodes_synth_grebi_curie	i	btree	102809600	3000481
+# SIZE	idx_nodes_synth_name	i	btree	88997888	3000481
+# SIZE	idx_nodes_synth_name_lower	i	btree	88997888	3000481
+# SIZE	idx_nodes_synth_name_trgm	i	gin	140099584	3000481
+# SIZE	idx_nodes_synth_nodeId	i	btree	102809600	3000481
+# SIZE	idx_nodes_synth_sourceIds_gin	i	gin	597000192	3000481
+# SIZE	idx_nodes_synth_type_gin	i	gin	8142848	3000481
+# TOAST	toast of edges_synth	0
+# TOAST	toast of matq_synth_q1	0
+# TOAST	toast of nodes_synth	1365336064
+# TOAST	toast of graph_metadata	0
+# TOAST	toast of blobs_synth	931307520
+# TOAST	toast of autocomplete_synth	0
+# TOAST	toast of graph_queries	0
+# TOAST	toast of grebi_prefix_map	270336

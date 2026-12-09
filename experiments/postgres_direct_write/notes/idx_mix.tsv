@@ -1,0 +1,8 @@
+# 2026-12-09T02:10:50 reps=1 mwm=2GB workers=(planner) set=[]
+idx_nodes_synth_embedding_llama_embed_nemotron_8b_pca512	hnsw	nodes_synth	682680320	74.79	
+# 2026-12-09T02:12:20 reps=1 mwm=2GB workers=(planner) set=[]
+idx_nodes_synth_embedding_llama_embed_nemotron_8b_pca512	hnsw	nodes_synth	682680320	174.96	
+# 2026-12-09T02:16:44 reps=1 mwm=2GB workers=(planner) set=[]
+idx_nodes_synth_embedding_llama_embed_nemotron_8b_pca512	hnsw	nodes_synth	682680320	84.88	
+# 2026-12-09T02:18:09 reps=1 mwm=2GB workers=(planner) set=[]
+idx_nodes_synth_embedding_llama_embed_nemotron_8b_pca512	hnsw	nodes_synth	682680320	148.22	

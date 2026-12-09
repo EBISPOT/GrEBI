@@ -1,0 +1,88 @@
+started direct: psql -h /tmp/pgsock_direct -p 5433 -U grebi grebi
+== 1. the server creates the empty table and indexes (and a COPY-loaded reference copy)
+   CREATE INDEX "idx_edges_synth_edgeId" ON "edges_synth" USING btree ("grebi:edgeId");
+   CREATE INDEX "idx_edges_synth_fromNodeId" ON "edges_synth" USING btree ("grebi:fromNodeId");
+   CREATE INDEX "idx_edges_synth_toNodeId" ON "edges_synth" USING btree ("grebi:toNodeId");
+   CREATE INDEX "idx_edges_synth_type" ON "edges_synth" USING btree ("grebi:type");
+   CREATE INDEX "idx_edges_synth_broad_match_to" ON "edges_synth" ("grebi:toNodeId") INCLUDE ("grebi:fromNodeId") WHERE "grebi:type" = 'biolink:broad_match';
+   CREATE INDEX "idx_edges_synth_broad_match_from" ON "edges_synth" ("grebi:fromNodeId") INCLUDE ("grebi:toNodeId") WHERE "grebi:type" = 'biolink:broad_match';
+   CREATE INDEX "idx_edges_synth_toNodeId_type" ON "edges_synth" ("grebi:toNodeId", "grebi:type") INCLUDE ("grebi:datasources");
+   CREATE INDEX "idx_edges_synth_fromNodeId_type" ON "edges_synth" ("grebi:fromNodeId", "grebi:type") INCLUDE ("grebi:datasources");
+== 2. where the server put them
+edges_synth base/16384/16451
+idx_edges_synth_broad_match_from base/16384/16467
+idx_edges_synth_broad_match_to base/16384/16466
+idx_edges_synth_edgeId base/16384/16462
+idx_edges_synth_fromNodeId base/16384/16463
+idx_edges_synth_fromNodeId_type base/16384/16469
+idx_edges_synth_toNodeId base/16384/16464
+idx_edges_synth_toNodeId_type base/16384/16468
+idx_edges_synth_type base/16384/16465
+== 3. stop the server, swap the files in
+== 4. offline checksum verification of the whole cluster (pg_checksums --check)
+Files scanned:   1282
+Blocks scanned:  1968470
+Bad checksums:  0
+Data checksum version: 1
+== 5. start the server
+edges_ref 750080 5999840 750000 750000
+edges_synth 750000 6000000 750000 750000
+== 6. same rows as the COPY-loaded table (count and an order-independent hash of every row)
+direct 6000000 -615571128714
+copy   6000000 -615571128714
+== 7. amcheck: verify_heapam (rows returned = problems found)
+0
+== 8. pg_visibility: tuples that contradict the all-frozen / all-visible bits; and the map summary
+0
+0
+750000 750000
+== 9. amcheck on each index: bt_index_check(heapallindexed) and bt_index_parent_check(heapallindexed, rootdescend)
+   idx_edges_synth_broad_match_from: ok
+   idx_edges_synth_broad_match_to: ok
+   idx_edges_synth_edgeId: ok
+   idx_edges_synth_fromNodeId: ok
+   idx_edges_synth_fromNodeId_type: ok
+   idx_edges_synth_toNodeId: ok
+   idx_edges_synth_toNodeId_type: ok
+   idx_edges_synth_type: ok
+== 10. forced index scans agree with the reference table
+SET
+SET
+SET
+Index Only Scan using idx_edges_synth_broad_match_to on edges_synth
+  Index Cond: ("grebi:toNodeId" = 'biogrid:000000007'::text)
+Index Only Scan using "idx_edges_synth_toNodeId_type" on edges_synth (actual rows=3673.00 loops=1)
+  Index Cond: ("grebi:toNodeId" = 'biogrid:000000007'::text)
+  Heap Fetches: 0
+  Index Searches: 1
+edgeId 2000 t
+toNodeId 137669 137669
+fromNodeId 6300 6300
+type 11969 11969
+broad_match_to 17484 17484
+ordered walk toNodeId_type t
+== 11. byte comparison: the server builds the same eight indexes on the swapped-in heap; its files against the Rust-written ones
+   idx edgeId: IDENTICAL 407199744 bytes sha256 0e2f954f1fb23dc7 / 0e2f954f1fb23dc7
+   idx fromNodeId: IDENTICAL 57679872 bytes sha256 8a7a4aad6018ea55 / 8a7a4aad6018ea55
+   idx toNodeId: IDENTICAL 110575616 bytes sha256 ef0f36e3e4246e92 / ef0f36e3e4246e92
+   idx type: IDENTICAL 42786816 bytes sha256 2ac27b77065a4511 / 2ac27b77065a4511
+   idx broad_match_to: IDENTICAL 3227648 bytes sha256 76ab0a3d7a9a96c3 / 76ab0a3d7a9a96c3
+   idx broad_match_from: IDENTICAL 3227648 bytes sha256 71592d6b2d0fecce / 71592d6b2d0fecce
+   idx toNodeId_type: IDENTICAL 640360448 bytes sha256 714aa1f04da855de / 714aa1f04da855de
+   idx fromNodeId_type: IDENTICAL 637583360 bytes sha256 dcf2f41b016a4fd3 / dcf2f41b016a4fd3
+   heap against the COPY FREEZE heap: 750000 data pages compared, 0 differ after masking, 80 all-zero pages in the COPY-written file skipped, 0 pages left over in A
+   visibility map: DIFFERENT 188416 bytes sha256 90d519f2e1dc404b / 0b610a24d8575948  (the COPY one covers its extra zero pages)
+== 12. the table is an ordinary table afterwards: the server builds the GIN index on it, and it takes writes
+Timing is on.
+CREATE INDEX
+Time: 1174.168 ms (00:01.174)
+Timing is off.
+gin_index_check 
+INSERT 0 1
+UPDATE 1
+DELETE 1
+VACUUM
+after writes: verify_heapam problems 0
+after writes: bt_index_check  
+rows 6000000
+== done

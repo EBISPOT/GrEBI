@@ -1,0 +1,10 @@
+# 2026-12-09T01:42:27 reps=2 mwm=1GB workers=4 set=[]
+idx_edges_synth_edgeId	btree	edges_synth	407199744	1.93	1.95	
+idx_edges_synth_fromNodeId	btree	edges_synth	57679872	1.22	1.19	
+idx_edges_synth_toNodeId	btree	edges_synth	110575616	2.29	2.36	
+idx_edges_synth_type	btree	edges_synth	42786816	2.19	2.08	
+idx_edges_synth_datasources_gin	gin	edges_synth	11689984	0.88	0.88	
+idx_edges_synth_broad_match_to	btree	edges_synth	3227648	0.63	0.66	
+idx_edges_synth_broad_match_from	btree	edges_synth	3227648	0.66	0.62	
+idx_edges_synth_toNodeId_type	btree	edges_synth	640360448	3.10	3.22	
+idx_edges_synth_fromNodeId_type	btree	edges_synth	637583360	2.25	2.23	
